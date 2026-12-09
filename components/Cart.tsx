@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useState, useMemo, useEffect, ReactNode } from 'react';
 import { inr } from '@/utils/format';
+import { VendorImage } from './VendorImage';
 import { optimizeBasket, CartOptimizationRequest } from '@/actions'; 
 
 export type CartItem = {
@@ -21,7 +22,7 @@ export type CartItem = {
 
 interface CartContextType {
   items: CartItem[];
-  addToCart: (item: Omit<CartItem, 'qty'>) => void;
+  addToCart: (item: Omit<CartItem, 'qty'> & { qty?: number }) => void;
   removeFromCart: (id: string) => void;
   updateQty: (id: string, delta: number) => void;
   clearCart: () => void;
@@ -52,13 +53,14 @@ export function CartProvider({ children }: { children: ReactNode }) {
     localStorage.setItem('bazariyaa_cart', JSON.stringify(items));
   }, [items]);
 
-  const addToCart = (newItem: Omit<CartItem, 'qty'>) => {
+  const addToCart = (newItem: Omit<CartItem, 'qty'> & { qty?: number }) => {
+    const qty = Number.isSafeInteger(newItem.qty) && Number(newItem.qty)>0 ? Number(newItem.qty) : 1;
     setItems(prev => {
       const existing = prev.find(i => i.id === newItem.id);
       if (existing) {
-        return prev.map(i => i.id === newItem.id ? { ...i, qty: i.qty + 1 } : i);
+        return prev.map(i => i.id === newItem.id ? { ...i, ...newItem, qty: i.qty + qty } : i);
       }
-      return [...prev, { ...newItem, qty: 1 }];
+      return [...prev, { ...newItem, qty }];
     });
   };
 
@@ -220,7 +222,6 @@ function CartDrawer() {
             <div style={{ textAlign: 'center', color: 'var(--faint)', marginTop: 40 }}>Your cart is empty.</div>
           ) : (
             <>
-              {/* SHOW OPTIMIZATION BANNER (Only if not previewing) */}
               {!optimizedOptions && !previewBasket && (
                 <div style={{ marginBottom: 24, padding: 16, background: 'var(--violet-light, #F3F0FE)', borderRadius: 12, border: '1px solid var(--violet)' }}>
                   <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--violet)', marginBottom: 8 }}>Save on delivery fees?</div>
@@ -236,7 +237,6 @@ function CartDrawer() {
                 </div>
               )}
 
-              {/* SHOW SMART CHOICES (Only if we haven't selected one to preview yet) */}
               {optimizedOptions && !previewBasket && (
                 <div style={{ marginBottom: 24 }}>
                   <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 12 }}>Select a smart basket to preview:</div>
@@ -269,7 +269,6 @@ function CartDrawer() {
                 </div>
               )}
 
-              {/* RENDER THE ACTUAL CART ITEMS (Real or Preview) */}
               {(!optimizedOptions || previewBasket) && Object.entries(groupedCart).map(([store, data]) => (
                 <div key={store} style={{ marginBottom: 32 }}>
                   <div style={{ fontSize: 13, fontWeight: 700, textTransform: 'uppercase', color: 'var(--violet)', marginBottom: 12, display: 'flex', justifyContent: 'space-between' }}>
@@ -280,7 +279,7 @@ function CartDrawer() {
                   <div style={{ display: 'grid', gap: 16 }}>
                     {data.items.map(item => (
                       <div key={item.id} style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-                        <img src={item.imageUrl} alt={item.title} style={{ width: 48, height: 48, objectFit: 'contain', borderRadius: 8, border: '1px solid var(--divider)' }} />
+                        <VendorImage src={item.imageUrl} alt={item.title} style={{ width: 48, height: 48, objectFit: 'contain', borderRadius: 8, border: '1px solid var(--divider)' }} />
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ fontSize: 13.5, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.title}</div>
                           <div style={{ fontSize: 12, color: 'var(--faint)' }}>{item.variantLabel} · {item.sizeLabel}</div>
@@ -312,7 +311,6 @@ function CartDrawer() {
           )}
         </div>
         
-        {/* PREVIEW STICKY FOOTER */}
         {previewBasket && (
           <div style={{ padding: 16, borderTop: '1px solid var(--divider)', background: '#fff', display: 'flex', gap: 12 }}>
             <button 

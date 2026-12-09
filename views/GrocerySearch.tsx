@@ -1,58 +1,39 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { GroceryCard, GroceryGridCard, type PostgresGroceryProduct } from '@/components/GroceryCard';
 import { Modal } from '@/components/Modal';
 import { ChevronRight, ListIcon, PinIcon, UploadIcon, CheckIcon } from '@/components/Icons';
 import type { GroceryCategory } from '@/types';
 import { useCart } from '@/components/Cart';
-import { processSmartList, extractTextFromImage, optimizeBasket, CartOptimizationRequest } from '../actions';
+import { processSmartList, extractTextFromImage } from '../actions';
 import SearchBar from '@/components/SearchBar';
 
-type Sort = 'relevance' | 'price' | 'unit' | 'discount';
+type Sort = 'relevance' | 'price' | 'unit';
 
 const SAMPLE_LIST = 'coconut 100g\napple 300g\nwatermelon 2kg\ncoriander 100g\n1 dozen eggs\nAmul butter 500g';
-const CHUNK_SIZE = 50;
-
-function getDistance(a: string, b: string): number {
-  if (a.length === 0) return b.length;
-  if (b.length === 0) return a.length;
-  const matrix = [];
-  for (let i = 0; i <= b.length; i++) matrix[i] = [i];
-  for (let j = 0; j <= a.length; j++) matrix[0][j] = j;
-  for (let i = 1; i <= b.length; i++) {
-    for (let j = 1; j <= a.length; j++) {
-      if (b.charAt(i - 1) === a.charAt(j - 1)) {
-        matrix[i][j] = matrix[i - 1][j - 1];
-      } else {
-        matrix[i][j] = Math.min(matrix[i - 1][j - 1] + 1, Math.min(matrix[i][j - 1] + 1, matrix[i - 1][j] + 1));
-      }
-    }
-  }
-  return matrix[b.length][a.length];
-}
-
 export default function GrocerySearch({
   categories,
-  searchResults
+  searchResults,
+  searchError = ''
 }: {
   categories: GroceryCategory[];
-  searchResults?: { interpreted: any; sections: any[]; facets: any };
+  searchResults?: { interpreted: any; sections: any[]; facets: any; total?: number; next_cursor?: number | null };
+  searchError?: string;
 }) {
-  const pathParams = useParams<{ category?: string }>();
   const params = useSearchParams();
   const router = useRouter();
 
   const { addToCart, setCartOpen } = useCart();
 
-  const activeCatId = params.get('category') || pathParams.category;
-  const activeCat = categories.find(c => c.id === activeCatId) ?? categories[0];
+  const activeCatId = params.get('category');
+  const activeCat = categories.find(c => c.id === activeCatId);
   const q = (params.get('q') ?? '').toLowerCase();
   const isExactSearch = params.get('exact') === '1';
   const expandKey = (params.get('expand') ?? '').toLowerCase();
 
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(params.get('q') || '');
   const [activeBrand, setActiveBrand] = useState('All');
   const [activeForm, setActiveForm] = useState('All');
   const [activeType, setActiveType] = useState('All');
@@ -61,15 +42,12 @@ export default function GrocerySearch({
 
   const [text, setText] = useState('');
   const [isProcessingList, setIsProcessingList] = useState(false);
-  const [singleVendor, setSingleVendor] = useState(false);
   const [isExtractingText, setIsExtractingText] = useState(false);
   const [listSummary, setListSummary] = useState<any[]>([]);
 
   const [address, setAddress] = useState('South Asian University, New Delhi');
   const locInputRef = useRef<HTMLInputElement>(null);
 
-  const [visibleCount, setVisibleCount] = useState(CHUNK_SIZE);
-  const observerTarget = useRef<HTMLDivElement>(null);
   const subsRef = useRef<HTMLDivElement>(null);
   const gridTopRef = useRef<HTMLDivElement>(null);
 
@@ -80,18 +58,12 @@ export default function GrocerySearch({
     setActiveType(params.get('type') || 'All');
     setSort((params.get('sort') as Sort) || (params.get('q') ? 'relevance' : 'price'));
     setModal(params.get('list') ? 'list' : null);
-    setVisibleCount(CHUNK_SIZE);
   }, [params]);
-
-  useEffect(() => {
-    if (q) {
-      setActiveBrand('All');
-      subsRef.current?.scrollTo({ left: 0 });
-    }
-  }, [activeCat?.id, q]);
 
   const updateUrl = (updates: Record<string, string | null>, options?: { scroll?: boolean }) => {
     const p = new URLSearchParams(params.toString());
+    if ('q' in updates && !('prefix' in updates)) p.delete('prefix');
+    if (!('offset' in updates) && Object.keys(updates).some(k => k !== 'expand')) p.delete('offset');
     Object.entries(updates).forEach(([k, v]) => {
       if (v && v !== 'All') p.set(k, v);
       else p.delete(k);
@@ -100,19 +72,7 @@ export default function GrocerySearch({
   };
 
   const handleExpandProduct = (p: PostgresGroceryProduct) => {
-    const pTitle = String(p.title || p.key || '').trim();
-    const pKey = String(p.key || pTitle).toLowerCase();
-    setSearchQuery(pTitle);
-    updateUrl({
-      q: pTitle,
-      expand: pKey,
-      category: null,
-      brand: null,
-      form: null,
-      type: null,
-      exact: null,
-      sort: 'relevance'
-    });
+    updateUrl({ expand: p.key }, { scroll: false });
   };
 
   const sections = searchResults?.sections || [];
@@ -121,115 +81,18 @@ export default function GrocerySearch({
   const forms = facets.form || [];
   const types = facets.type || [];
 
-  const brandMatch = useMemo(() => {
-    if (activeBrand !== 'All') {
-      return { brand: activeBrand, fuzzyFrom: null as string | null, correctedQuery: null as string | null };
-    }
-    if (!q) {
-      return { brand: null as string | null, fuzzyFrom: null as string | null, correctedQuery: null as string | null };
-    }
-
-    const sectionKeys = new Set(
-      sections.flatMap((s: any) => [String(s.key || '').toLowerCase(), String(s.title || '').toLowerCase()]).filter(Boolean)
-    );
-
-    const allBrands = Array.from(
-      new Set([
-        ...brands.map((b: any) => String(b.value)),
-        ...sections.flatMap((s: any) => (s.variants || []).map((v: any) => String(v.brand)))
-      ])
-    ).filter((b) => {
-      const lower = b.toLowerCase();
-      return lower && lower !== 'generic' && lower !== 'unknown';
-    });
-
-    const distinctBrands = allBrands.filter((b) => !sectionKeys.has(b.toLowerCase()));
-    const qLower = q.toLowerCase();
-    const qTokens = qLower.split(/\s+/).filter(Boolean);
-
-    for (const b of distinctBrands) {
-      const bLower = b.toLowerCase();
-      const exactRegex = new RegExp(`\\b${bLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
-      if (exactRegex.test(qLower)) {
-        return { brand: b, fuzzyFrom: null, correctedQuery: null };
-      }
-    }
-
-    const allTokensMatchSection = sections.some((s: any) => {
-      const titleLower = String(s.title || '').toLowerCase();
-      return qTokens.length > 0 && qTokens.every((t) => new RegExp(`\\b${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}s?\\b`, 'i').test(titleLower));
-    });
-
-    if (isExactSearch || allTokensMatchSection) {
-      return { brand: null, fuzzyFrom: null, correctedQuery: null };
-    }
-
-    let bestBrand: string | null = null;
-    let bestToken: string | null = null;
-    let bestDist = Infinity;
-
-    for (const token of qTokens) {
-      if (token.length < 3) continue;
-      if (sectionKeys.has(token)) continue;
-
-      for (const b of distinctBrands) {
-        const bLower = b.toLowerCase();
-        const maxAllowed = bLower.length <= 4 ? 1 : 2;
-        const dist = getDistance(token, bLower);
-        if (dist > 0 && dist <= maxAllowed && dist < bestDist) {
-          bestDist = dist;
-          bestBrand = b;
-          bestToken = token;
-        }
-      }
-    }
-
-    if (bestBrand && bestToken) {
-      const correctedQuery = q.replace(
-        new RegExp(`\\b${bestToken.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i'),
-        bestBrand.toLowerCase()
-      );
-      return { brand: bestBrand, fuzzyFrom: q, correctedQuery };
-    }
-
-    return { brand: null, fuzzyFrom: null, correctedQuery: null };
-  }, [activeBrand, q, brands, sections, isExactSearch]);
-
-  const activeCorrectedQuery = !isExactSearch
-    ? (searchResults?.interpreted?.corrected_query || brandMatch.correctedQuery)
-    : null;
+  const activeCorrectedQuery = !isExactSearch ? searchResults?.interpreted?.corrected_query : null;
   const activeFuzzyFrom = activeCorrectedQuery ? q : null;
-
-  const products = useMemo(() => {
-    let l = [...sections];
-    if (activeBrand !== 'All') l = l.filter(s => s.variants?.some((v: any) => v.brand.toLowerCase() === activeBrand.toLowerCase()));
-    if (activeForm !== 'All') l = l.filter(s => s.variants?.some((v: any) => v.form.toLowerCase() === activeForm.toLowerCase()));
-
-    return l.sort((a, b) => {
-      if (activeType !== 'All') {
-        const aMatch = a.title.toLowerCase() === activeType.toLowerCase();
-        const bMatch = b.title.toLowerCase() === activeType.toLowerCase();
-        if (aMatch && !bMatch) return -1;
-        if (!aMatch && bMatch) return 1;
-      }
-
-      const aBest = a.variants?.[0]?.sizes?.[0]?.stores?.[0]?.price || 0;
-      const bBest = b.variants?.[0]?.sizes?.[0]?.stores?.[0]?.price || 0;
-      switch (sort) {
-        case 'relevance': return (b.relevance || 0) - (a.relevance || 0);
-        case 'price': return aBest - bBest;
-        case 'unit': return (a.variants?.[0]?.sizes?.[0]?.from_unit_price || 0) - (b.variants?.[0]?.sizes?.[0]?.from_unit_price || 0);
-        default: return aBest - bBest;
-      }
-    });
-  }, [searchResults?.sections, activeBrand, activeForm, activeType, sort]);
+  const products = sections;
+  const offset = Math.max(0, Number.parseInt(params.get('offset') || '0', 10) || 0);
+  const total = searchResults?.total ?? products.length;
+  const selectedUnit = params.get('unit') || '';
 
   const expandedSection = useMemo(() => {
     if (!expandKey) return null;
     return (
       sections.find((s: any) => String(s.key || '').toLowerCase() === expandKey) ||
       sections.find((s: any) => String(s.title || '').toLowerCase() === expandKey) ||
-      sections[0] ||
       null
     );
   }, [expandKey, sections]);
@@ -244,11 +107,7 @@ export default function GrocerySearch({
       minUnitPrice: number;
     }> = [];
 
-    const variants = (expandedSection.variants || []).filter((v: any) => {
-      if (activeBrand !== 'All' && v.brand.toLowerCase() !== activeBrand.toLowerCase()) return false;
-      if (activeForm !== 'All' && v.form.toLowerCase() !== activeForm.toLowerCase()) return false;
-      return true;
-    });
+    const variants = expandedSection.variants || [];
 
     for (const v of variants) {
       const sortedSizes = [...(v.sizes || [])].sort((a: any, b: any) => {
@@ -262,12 +121,12 @@ export default function GrocerySearch({
       });
 
       for (const s of sortedSizes) {
-        const sortedStores = [...(s.stores || [])].sort((a: any, b: any) => a.price - b.price);
+        const sortedStores = [...(s.stores || [])].sort((a: any, b: any) => Number(b.inStock === true) - Number(a.inStock === true) || a.price - b.price);
         if (sortedStores.length === 0) continue;
-        const minPrice = sortedStores[0].price;
+        const minPrice = sortedStores[0].inStock === true ? Number(sortedStores[0].price) : Infinity;
         const minUnitPrice = s.size_value > 0 ? minPrice / s.size_value : s.from_unit_price || 0;
         items.push({
-          id: `${expandedSection.key}-${v.brand}-${v.form}-${s.sizeKey}`,
+          id: `${expandedSection.key}-${v.brand}-${v.form}-${v.is_organic}-${s.sizeKey}`,
           variant: v,
           size: { ...s, stores: sortedStores },
           minPrice,
@@ -279,70 +138,32 @@ export default function GrocerySearch({
     if (sort === 'price') {
       return items.sort((a, b) => a.minPrice - b.minPrice);
     }
-    if (sort === 'unit') {
+    if (sort === 'unit' && selectedUnit) {
       return items.sort((a, b) => a.minUnitPrice - b.minUnitPrice);
     }
     return items;
-  }, [expandedSection, activeBrand, activeForm, sort]);
+  }, [expandedSection, activeBrand, activeForm, sort, selectedUnit]);
 
   const relatedProducts = useMemo(() => {
     if (!expandedSection) return products;
     return products.filter((p: any) => p.key !== expandedSection.key);
   }, [products, expandedSection]);
 
-  const activeListLength = expandedSection ? relatedProducts.length : products.length;
-
-  useEffect(() => {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting) {
-          setVisibleCount((prev) => Math.min(prev + CHUNK_SIZE, activeListLength));
-        }
-      },
-      { threshold: 0.1, rootMargin: '200px' }
-    );
-    if (observerTarget.current) {
-      observer.observe(observerTarget.current);
-    }
-    return () => observer.disconnect();
-  }, [activeListLength]);
-
-  const visibleProducts = (expandedSection ? relatedProducts : products).slice(0, visibleCount);
+  const visibleProducts = expandedSection ? relatedProducts : products;
 
   const submitList = async (t: string) => {
     if (!t.trim()) return;
     setIsProcessingList(true);
+    try {
     const res = await processSmartList(t);
 
     if (res?.items) {
-      let finalItems = res.items;
-
-      if (singleVendor && res.items.length > 0) {
-        const groupedReq: Record<string, CartOptimizationRequest> = {};
-        res.items.forEach((i: any) => {
-          const hash = `${i.productKey}-${i.variantLabel}-${i.sizeKey}`;
-          if (!groupedReq[hash]) {
-            groupedReq[hash] = {
-              key: i.productKey || i.title.toLowerCase(),
-              brand: i.variantLabel.split(' ')[0],
-              sizeKey: i.sizeKey || i.sizeLabel.replace(/\s+/g, ''),
-              qty: 0
-            };
-          }
-          groupedReq[hash].qty += (i.qty || 1);
-        });
-
-        const optRes = await optimizeBasket(Object.values(groupedReq), 'single_vendor');
-        if (optRes?.optimizedCart && optRes.optimizedCart.length > 0) {
-          finalItems = optRes.optimizedCart;
-        }
-      }
-
-      finalItems.forEach((item: any) => addToCart(item));
+      res.items.forEach((item: any) => addToCart(item));
       setListSummary(res.summary || []);
       setModal('summary');
     }
-    setIsProcessingList(false);
+    else { setListSummary([{line: 'Shopping list', status:'miss', msg: res?.error || 'Unable to process list.'}]); setModal('summary'); }
+    } catch { setListSummary([{line:'Shopping list', status:'miss',msg:'Unable to process list. Please retry.'}]); setModal('summary'); } finally { setIsProcessingList(false); }
   };
 
   const handleFetchLocation = () => {
@@ -456,8 +277,9 @@ export default function GrocerySearch({
       <div className="gs-layout">
         <aside className="gs-side" aria-label="Grocery categories">
           <div className="faint" style={{ fontSize: 12, fontWeight: 600, textTransform: 'uppercase', padding: '0 12px 10px' }}>Grocery</div>
+          <button type="button" className="gs-cat" aria-current={!activeCatId} onClick={()=>updateUrl({category:null,q:null,brand:null,form:null,type:null,retailer:null,unit:null,origin:null,variety:null,min:null,max:null,organic:null,stock:null,expand:null,exact:null})}>All categories</button>
           {categories.map(c => (
-            <button key={c.id} type="button" className="gs-cat" aria-current={c.id === activeCat?.id} onClick={() => updateUrl({ category: c.id, q: null, expand: null })}>
+            <button key={c.id} type="button" className="gs-cat" aria-current={c.id === activeCat?.id} onClick={() => updateUrl({ category: c.id, q: null, expand: null, brand:null,form:null,type:null,retailer:null,unit:null,origin:null,variety:null,min:null,max:null,organic:null,stock:null,exact:null })}>
               <span className="gs-cat__ic">{c.icon}</span>{c.name}<span className="gs-cat__n">{c.count}</span>
             </button>
           ))}
@@ -465,11 +287,11 @@ export default function GrocerySearch({
           {forms.length > 0 && (
             <>
               <div className="faint" style={{ fontSize: 12, fontWeight: 600, textTransform: 'uppercase', padding: '24px 12px 10px' }}>Form</div>
-              <button type="button" className="gs-cat" aria-current={activeForm === 'All'} onClick={() => { setActiveForm('All'); updateUrl({ form: 'All' }); }}>
+              <button type="button" className="gs-cat" aria-current={activeForm === 'All'} onClick={() => { setActiveForm('All'); updateUrl({ form: 'All', expand:null }); }}>
                 <span className="gs-cat__ic">🍽️</span>All Forms
               </button>
               {forms.map((f: any) => (
-                <button key={f.value} type="button" className="gs-cat" aria-current={activeForm === f.value} onClick={() => { setActiveForm(f.value); updateUrl({ form: f.value }); }}>
+                <button key={f.value} type="button" className="gs-cat" aria-current={activeForm === f.value} onClick={() => { setActiveForm(f.value); updateUrl({ form: f.value, expand:null }); }}>
                   <span className="gs-cat__ic">📦</span>{f.value} <span className="gs-cat__n">{f.count}</span>
                 </button>
               ))}
@@ -479,7 +301,7 @@ export default function GrocerySearch({
           {types.length > 0 && (
             <>
               <div className="faint" style={{ fontSize: 12, fontWeight: 600, textTransform: 'uppercase', padding: '24px 12px 10px' }}>Types</div>
-              <button type="button" className="gs-cat" aria-current={activeType === 'All'} onClick={() => { setActiveType('All'); updateUrl({ type: 'All' }, { scroll: false }); gridTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>
+              <button type="button" className="gs-cat" aria-current={activeType === 'All'} onClick={() => { setActiveType('All'); updateUrl({ type: 'All', expand:null }, { scroll: false }); gridTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>
                 <span className="gs-cat__ic">🔍</span>All Types
               </button>
               {types.map((t: any, idx: number) => (
@@ -490,14 +312,14 @@ export default function GrocerySearch({
                   aria-current={activeType === t.value}
                   onClick={() => {
                     setActiveType(t.value);
-                    updateUrl({ type: t.value }, { scroll: false });
+                    updateUrl({ type: t.value, expand:null }, { scroll: false });
                     gridTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                   }}
                 >
                   <span className="gs-cat__ic" style={{ background: t.image_url ? 'none' : 'var(--canvas)' }}>
-                    {t.image_url ? <img src={t.image_url} alt={t.value} style={{ width: '100%', height: '100%', objectFit: 'contain', borderRadius: 8 }} /> : '✨'}
+                    {'✨'}
                   </span>
-                  {t.value} <span className="gs-cat__n">{t.count}</span>
+                  {t.label || t.value} <span className="gs-cat__n">{t.count}</span>
                 </button>
               ))}
             </>
@@ -507,9 +329,9 @@ export default function GrocerySearch({
         <div style={{ minWidth: 0 }}>
           <div style={{ position: 'relative', marginBottom: 20 }}>
             <div className="scroll-x" ref={subsRef} style={{ paddingRight: 44 }} role="group" aria-label="Brands">
-              <button type="button" className="chip" aria-pressed={activeBrand === 'All'} onClick={() => { setActiveBrand('All'); updateUrl({ brand: 'All' }, { scroll: false }); }}>All Brands</button>
+              <button type="button" className="chip" aria-pressed={activeBrand === 'All'} onClick={() => { setActiveBrand('All'); updateUrl({ brand: 'All', expand:null }, { scroll: false }); }}>All Brands</button>
               {brands.map((b: any) => (
-                <button key={b.value} type="button" className="chip" aria-pressed={b.value === activeBrand} onClick={() => { setActiveBrand(b.value); updateUrl({ brand: b.value }, { scroll: false }); }}>
+                <button key={b.value} type="button" className="chip" aria-pressed={b.value === activeBrand} onClick={() => { setActiveBrand(b.value); updateUrl({ brand: b.value, expand:null }, { scroll: false }); }}>
                   {b.value} ({b.count})
                 </button>
               ))}
@@ -520,11 +342,11 @@ export default function GrocerySearch({
           <div className="row" style={{ justifyContent: 'space-between', marginBottom: 18 }}>
             <div>
               <h2 className="h3" style={{ fontSize: 22 }}>
-                {searchResults?.interpreted?.query ? `Results for “${searchResults.interpreted.query}”` : activeCat?.name}
-                {activeType !== 'All' && <span style={{ color: 'var(--violet)' }}> · {activeType}</span>}
+                {searchResults?.interpreted?.query ? `Results for “${searchResults.interpreted.query}”` : activeCat?.name || 'All groceries'}
+                {activeType !== 'All' && <span style={{ color: 'var(--violet)' }}> · {types.find((t:any)=>t.value===activeType)?.label || activeType}</span>}
                 {activeBrand !== 'All' && <span className="faint"> · {activeBrand}</span>}
               </h2>
-              <div className="muted" style={{ fontSize: 13 }}>Showing {products.length} products · prices compared across retailers</div>
+              <div className="muted" style={{ fontSize: 13 }}>Showing {products.length ? offset+1 : 0}–{offset+products.length} of {total} product groups</div>
             </div>
             <label className="row" style={{ fontSize: 13 }}><span className="muted">Sort</span>
               <select className="chip" value={sort} onChange={e => { setSort(e.target.value as Sort); updateUrl({ sort: e.target.value }); }}>
@@ -535,6 +357,26 @@ export default function GrocerySearch({
             </label>
           </div>
 
+          <div className="row" style={{gap:8,flexWrap:'wrap',marginBottom:16}}>
+            <label>Retailer <select className="chip" value={params.get('retailer')||''} onChange={e=>updateUrl({retailer:e.target.value||null,expand:null})}>
+              <option value="">All retailers</option>{(facets.retailer||[]).map((r:any)=><option key={r.value} value={r.value}>{r.value} ({r.count})</option>)}
+            </select></label>
+            <label>Unit <select className="chip" value={selectedUnit} onChange={e=>updateUrl({unit:e.target.value||null,expand:null})}>
+              <option value="">All units</option><option value="g">Weight</option><option value="ml">Volume</option><option value="pc">Count</option>
+            </select></label>
+            {['variety','origin'].map(key=>((facets[key]||[]).length>0||params.get(key))&&<label key={key}>{key==='variety'?'Variety':'Origin'} <select className="chip" value={params.get(key)||''} onChange={e=>updateUrl({[key]:e.target.value||null,expand:null})}>
+              <option value="">All</option>{(facets[key]||[]).map((v:any)=><option key={v.value} value={v.value}>{v.value} ({v.count})</option>)}
+            </select></label>)}
+            <form key={`${params.get('min')||''}-${params.get('max')||''}`} className="row" style={{gap:4}} onSubmit={e=>{e.preventDefault();const data=new FormData(e.currentTarget);updateUrl({min:String(data.get('min')||'')||null,max:String(data.get('max')||'')||null,expand:null});}}>
+              <label>Price AED <input name="min" type="number" min="0" step="0.01" placeholder="Min" defaultValue={params.get('min')||''} style={{width:70}}/></label>
+              <input name="max" type="number" min="0" step="0.01" placeholder="Max" aria-label="Maximum price" defaultValue={params.get('max')||''} style={{width:70}}/>
+              <button className="chip" type="submit">Apply</button>
+            </form>
+            <label><input type="checkbox" checked={params.get('organic')==='1'} onChange={e=>updateUrl({organic:e.target.checked?'1':null,expand:null})}/> Organic only</label>
+            <label><input type="checkbox" checked={params.get('stock')==='1'} onChange={e=>updateUrl({stock:e.target.checked?'1':null,expand:null})}/> In stock only</label>
+          </div>
+          {sort==='unit'&&!selectedUnit&&<p className="muted">Choose weight, volume or count to compare unit prices. Until then results use relevance order.</p>}
+          {searchError && <div role="alert" className="card" style={{padding:16}}>{searchError} <button className="chip" onClick={()=>router.refresh()}>Retry</button></div>}
           {activeCorrectedQuery && activeFuzzyFrom && (
             <div style={{ marginBottom: 16, fontSize: 13.5, lineHeight: 1.6 }}>
               <div>
@@ -543,7 +385,7 @@ export default function GrocerySearch({
                   type="button"
                   onClick={() => {
                     setSearchQuery(activeCorrectedQuery);
-                    updateUrl({ q: activeCorrectedQuery, expand: null, brand: null, form: null, type: null, exact: null, sort: 'relevance' });
+                    updateUrl({ q: activeCorrectedQuery, expand: null, exact: null, sort: 'relevance' });
                   }}
                   style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--violet)', fontWeight: 700, fontSize: 'inherit' }}
                 >
@@ -556,7 +398,7 @@ export default function GrocerySearch({
                   type="button"
                   onClick={() => {
                     setSearchQuery(activeFuzzyFrom);
-                    updateUrl({ q: activeFuzzyFrom, expand: null, brand: null, form: null, type: null, exact: '1', sort: 'relevance' });
+                    updateUrl({ q: activeFuzzyFrom, expand: null, exact: '1', sort: 'relevance' });
                   }}
                   style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--violet)', textDecoration: 'underline', fontSize: 'inherit' }}
                 >
@@ -593,7 +435,7 @@ export default function GrocerySearch({
                     {expandedCards.map((item) => (
                       <GroceryGridCard
                         key={item.id}
-                        productKey={expandedSection.key}
+                        productKey={expandedSection.legacy_key || expandedSection.key}
                         title={expandedSection.title}
                         fallbackImage={expandedSection.image_url}
                         variant={item.variant}
@@ -622,11 +464,12 @@ export default function GrocerySearch({
                       <GroceryCard
                         key={`${p.key}-${idx}`}
                         p={p}
-                        preferredBrand={brandMatch.brand}
+                        preferredBrand={activeBrand === 'All' ? null : activeBrand}
+                        sort={sort} unit={selectedUnit}
                         onExpand={handleExpandProduct}
                       />
                     ))}
-                    {visibleCount < relatedProducts.length && <div ref={observerTarget} style={{ height: 20 }} />}
+                    
                   </div>
                 </div>
               )}
@@ -639,20 +482,26 @@ export default function GrocerySearch({
                 <GroceryCard
                   key={`${p.key}-${idx}`}
                   p={p}
-                  preferredBrand={brandMatch.brand}
+                  preferredBrand={activeBrand === 'All' ? null : activeBrand}
+                        sort={sort} unit={selectedUnit}
                   onExpand={handleExpandProduct}
                 />
               ))}
 
-              {visibleCount < products.length && <div ref={observerTarget} style={{ height: 20 }} />}
+              
             </div>
-          ) : (
+          ) : !searchError ? (
             <div className="card" style={{ padding: 48, textAlign: 'center' }}>
               <div style={{ fontSize: 40 }}>🧺</div>
               <b style={{ display: 'block', marginTop: 12 }}>No products here yet</b>
               <span className="muted" style={{ fontSize: 13.5 }}>Try another brand or search for a specific item.</span>
             </div>
-          )}
+          ) : null}
+          {!searchError && (offset>0 || searchResults?.next_cursor!=null) && <div className="row" style={{justifyContent:'center',gap:12,marginTop:20}}>
+            <button className="chip" disabled={offset===0} onClick={()=>updateUrl({offset:String(Math.max(0,offset-50)),expand:null})}>Previous</button>
+            <span>Page {Math.floor(offset/50)+1}</span>
+            <button className="chip" disabled={searchResults?.next_cursor==null} onClick={()=>updateUrl({offset:String(searchResults?.next_cursor),expand:null})}>Next</button>
+          </div>}
         </div>
       </div>
 
@@ -730,20 +579,7 @@ export default function GrocerySearch({
             </button>
           </div>
 
-          <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 16, padding: '12px 14px', borderRadius: 12, border: '1px solid var(--divider)', background: singleVendor ? 'var(--violet-light, #F3F0FE)' : '#fff', cursor: 'pointer' }}>
-            <div>
-              <div style={{ fontSize: 13.5, fontWeight: 600, color: singleVendor ? 'var(--violet)' : 'inherit' }}>Single vendor</div>
-              <div style={{ fontSize: 12, color: 'var(--faint)' }}>Optimize list into one store to save on delivery</div>
-            </div>
-            <input
-              type="checkbox"
-              checked={singleVendor}
-              onChange={(e) => setSingleVendor(e.target.checked)}
-              disabled={isProcessingList || isExtractingText}
-              style={{ width: 18, height: 18, accentColor: 'var(--violet, #5E35B1)', cursor: 'pointer' }}
-            />
-          </label>
-
+          <p className="muted" style={{fontSize:12}}>Single-vendor basket optimization is separate from search. Confirm your requested products first.</p>
           <div style={{ marginTop: 16 }}>
             <button
               type="button"
@@ -795,7 +631,7 @@ export default function GrocerySearch({
                           onClick={() => {
                             choice.items.forEach((i: any) => addToCart(i));
                             const newSummary = [...listSummary];
-                            newSummary[idx] = { ...item, status: 'success', msg: `${choice.label} applied perfectly.`, choices: null };
+                            newSummary[idx] = { ...item, status: 'success', msg: `${choice.label} added.`, choices: null };
                             setListSummary(newSummary);
                           }}
                           style={{ flex: 1, padding: '8px 4px', background: 'var(--violet)', color: '#fff', border: 'none', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}

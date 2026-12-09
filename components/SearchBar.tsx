@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { SearchIcon } from "./Icons";
+import { VendorImage } from "./VendorImage";
 
 type SearchResultItem = {
   id: string;
@@ -41,7 +42,9 @@ export default function SearchBar({
   const [query, setQuery] = useState(initialValue);
   const [results, setResults] = useState<SearchApiResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
   const [open, setOpen] = useState(false);
+  const [focusRevision, setFocusRevision] = useState(0);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const isUserTypingRef = useRef(false);
@@ -60,6 +63,7 @@ export default function SearchBar({
   useEffect(() => {
     isUserTypingRef.current = false;
     setQuery(initialValue);
+    setResults(null); setSearchFailed(false); setLoading(false);
     setOpen(false);
   }, [initialValue]);
 
@@ -76,7 +80,7 @@ export default function SearchBar({
   useEffect(() => {
     const trimmed = query.trim();
     if (trimmed.length === 0) {
-      setResults(null);
+      setResults(null); setSearchFailed(false);
       setOpen(false);
       setLoading(false);
       return;
@@ -87,7 +91,8 @@ export default function SearchBar({
     const controller = new AbortController();
 
     const fetchResults = async () => {
-      setLoading(true);
+      if(!isUserTypingRef.current) return;
+      setLoading(true); setSearchFailed(false);
       setOpen(true);
       try {
         const res = await fetch(
@@ -96,14 +101,14 @@ export default function SearchBar({
         );
         if (res.ok) {
           const data: SearchApiResponse = await res.json();
-          setResults(data);
-        }
+          if (!controller.signal.aborted && isUserTypingRef.current) setResults(data);
+        } else if (!controller.signal.aborted) { setResults(null); setSearchFailed(true); }
       } catch (err: unknown) {
         if (err instanceof Error && err.name !== "AbortError") {
-          setResults(null);
+          setResults(null); setSearchFailed(true);
         }
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
 
@@ -113,7 +118,7 @@ export default function SearchBar({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [query, isGrocery]);
+  }, [query, isGrocery, focusRevision]);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -134,13 +139,7 @@ export default function SearchBar({
     setOpen(true);
     if (!results || results.query.toLowerCase() !== trimmed.toLowerCase()) {
       isUserTypingRef.current = true;
-      setQuery(query);
-      fetch(`/api/search?q=${encodeURIComponent(trimmed)}&type=${isGrocery ? "grocery" : "general"}`)
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          if (data) setResults(data);
-        })
-        .catch(() => {});
+      setFocusRevision(n=>n+1);
     }
   }
 
@@ -162,6 +161,7 @@ export default function SearchBar({
           value={query}
           onChange={(e) => {
             isUserTypingRef.current = true;
+            setResults(null); setSearchFailed(false);
             setQuery(e.target.value);
           }}
           onFocus={handleFocus}
@@ -177,13 +177,14 @@ export default function SearchBar({
         >
           {loading && !results && <div className="search__label">Searching {isGrocery ? "groceries" : "catalog"}...</div>}
 
-          {!loading && results && results.normalized_query && results.normalized_query !== query.trim().toLowerCase() && (
+          {!loading && results && results.normalized_query && results.normalized_query.toLowerCase() !== query.trim().toLowerCase() && (
             <div className="search__label" style={{ color: "var(--violet)" }}>
               Showing results for &ldquo;{results.normalized_query}&rdquo;
             </div>
           )}
 
-          {!loading && totalCount === 0 && <div className="search__label">No matches found.</div>}
+          {!loading && searchFailed && <div className="search__label" role="alert">Search unavailable. Try again.</div>}
+          {!loading && !searchFailed && results && totalCount === 0 && <div className="search__label">No matches found.</div>}
 
           {results && results.exact.length > 0 && (
             <div style={{ marginBottom: 12 }}>
@@ -211,7 +212,7 @@ export default function SearchBar({
                     }}
                   >
                     {item.image ? (
-                      <img src={item.image} alt={item.name} style={{ width: "100%", height: "100%", objectFit: "contain" }} />
+                      (isGrocery ? <VendorImage src={item.image} alt={item.name} style={{ width: "100%", height: "100%", objectFit: "contain" }} /> : <img src={item.image} alt={item.name} style={{ width: "100%", height: "100%", objectFit: "contain" }} />)
                     ) : (
                       <SearchIcon size={18} className="faint" />
                     )}

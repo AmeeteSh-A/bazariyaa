@@ -2,10 +2,12 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { parseQuery } from "../../../lib/search/queryParser";
 import { inr } from "../../../utils/format";
+import { searchGroceries } from "@/lib/grocery/search";
+import { parseGroceryQuery } from "@/lib/grocery/query";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 const supabaseKey = process.env.SUPABASE_SECRET_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
-const supabase = createClient(supabaseUrl, supabaseKey);
+
 
 export type SearchDbRow = {
   id: string;
@@ -37,92 +39,25 @@ export async function GET(request: Request) {
     }
 
     if (type === "grocery") {
-      const { data, error } = await supabase.rpc("search_grocery", {
-        search_q: trimmed,
-        exact_mode: false
+      const validation=parseGroceryQuery(trimmed);
+      if(validation.error) return NextResponse.json({error:validation.error},{status:400});
+      const data=await searchGroceries(trimmed,{autocomplete:true,limit:12});
+      const mapped=(data.sections||[]).map((sec:any,idx:number)=>{
+        const stores=sec.variants.flatMap((v:any)=>v.sizes.flatMap((s:any)=>s.stores.map((st:any)=>({...st,brand:v.brand}))));
+        const available=stores.filter((st:any)=>st.inStock===true&&Number(st.price)>0).sort((a:any,b:any)=>Number(a.price)-Number(b.price));
+        const offer=available[0];
+        const count=new Set(stores.map((st:any)=>st.name)).size;
+        const url=new URLSearchParams({q:data.interpreted.corrected_query||trimmed,expand:sec.key,type:sec.key});
+        if(sec.relevance===30000) url.set("prefix","1");
+        return {id:sec.key,name:sec.title,brand:offer?.brand||'',category:`${count} ${count===1?'retailer':'retailers'}${offer?' · '+offer.name:''}`,
+          price:offer?`From ${inr(Number(offer.price))}`:'',image:offer?.image_url||undefined,
+          href:`/grocery?${url}`,bucket:sec.relevance>=51000?'exact':'similar',rank:idx+1};
       });
-
-      if (error) throw error;
-
-      const sections: any[] = data?.sections || [];
-      const correctedQuery: string | null = data?.interpreted?.corrected_query || null;
-      const effectiveQuery = (correctedQuery || trimmed).toLowerCase();
-      const qTokens = effectiveQuery.split(/\s+/).filter(Boolean);
-
-      const maxRel = sections[0]?.relevance || 0;
-      const hasStrongMatches = maxRel >= 50900 || (maxRel >= 45000 && maxRel < 50000);
-
-      const mapped = sections.slice(0, 12).map((sec: any, idx: number) => {
-        const variants: any[] = sec.variants || [];
-        let minPrice = Infinity;
-        const storeNames = new Set<string>();
-        let matchedBrand: string | null = null;
-
-        for (const v of variants) {
-          const b = String(v.brand || "");
-          const bLower = b.toLowerCase();
-          if (
-            !matchedBrand &&
-            bLower &&
-            bLower !== "generic" &&
-            bLower !== "unknown" &&
-            qTokens.some((t) => t === bLower)
-          ) {
-            matchedBrand = b;
-          }
-
-          for (const s of v.sizes || []) {
-            for (const st of s.stores || []) {
-              if (st.name) storeNames.add(st.name);
-              if (typeof st.price === "number" && st.price < minPrice) {
-                minPrice = st.price;
-              }
-            }
-          }
-        }
-
-        const rel = Number(sec.relevance || 0);
-        const isExactBucket = hasStrongMatches
-          ? rel >= 50900 || (rel >= 45000 && rel < 50000)
-          : idx < 5;
-
-        const title = String(sec.title || sec.key || "");
-        const targetQuery =
-          matchedBrand && !title.toLowerCase().includes(matchedBrand.toLowerCase())
-            ? `${matchedBrand} ${title}`
-            : title;
-
-        const storeCount = storeNames.size;
-        const storeLabel = `${storeCount} ${storeCount === 1 ? "store" : "stores"}`;
-        const metaLabel = matchedBrand
-          ? `${matchedBrand} · ${storeLabel}`
-          : variants.length > 1
-            ? `${variants.length} brands · ${storeLabel}`
-            : storeLabel;
-
-        return {
-          id: String(sec.key || idx),
-          name: title,
-          brand: matchedBrand || variants[0]?.brand || "Generic",
-          category: metaLabel,
-          price: minPrice < Infinity ? `From ${inr(minPrice)}` : "",
-          image: sec.image_url || undefined,
-          href: `/grocery?q=${encodeURIComponent(targetQuery)}`,
-          bucket: (isExactBucket ? "exact" : "similar") as "exact" | "similar",
-          rank: idx + 1
-        };
-      });
-
-      return NextResponse.json({
-        query: trimmed,
-        normalized_query: effectiveQuery,
-        exact: mapped.filter((r) => r.bucket === "exact"),
-        similar: mapped.filter((r) => r.bucket === "similar"),
-        associated: [],
-        meta: { total: mapped.length }
-      });
+      return NextResponse.json({query:trimmed,normalized_query:data.interpreted.corrected_query||trimmed,
+        exact:mapped.filter((r:any)=>r.bucket==='exact'),similar:mapped.filter((r:any)=>r.bucket==='similar'),associated:[],meta:{total:mapped.length}});
     }
 
+    const supabase = createClient(supabaseUrl, supabaseKey);
     const parsedQuery = parseQuery(q);
     const { data, error } = await supabase.rpc("search_catalog", {
       search_query: parsedQuery.normalizedQuery

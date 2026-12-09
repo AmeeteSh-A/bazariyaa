@@ -2,33 +2,8 @@
 
 import { serverSupabase } from '@/lib/supabaseServer';
 import { formatNormalizedUnit } from '@/utils/format';
-
-const UNIT_MAP: Record<string, 'g' | 'ml' | 'pc'> = {
-  kg: 'g', kilo: 'g', kilogram: 'g', kilograms: 'g', kgs: 'g',
-  g: 'g', gm: 'g', grm: 'g', gram: 'g', grams: 'g',
-  l: 'ml', lt: 'ml', ltr: 'ml', liter: 'ml', liters: 'ml', litre: 'ml',
-  ml: 'ml', mili: 'ml', milliliter: 'ml',
-  pc: 'pc', pcs: 'pc', piece: 'pc', pieces: 'pc', bunch: 'pc', box: 'pc', dozen: 'pc',
-  packet: 'pc', pkt: 'pc', pouch: 'pc', bottle: 'pc', btl: 'pc', tin: 'pc', can: 'pc'
-};
-
-function getDistance(a: string, b: string): number {
-  if (a.length === 0) return b.length;
-  if (b.length === 0) return a.length;
-  const matrix = [];
-  for (let i = 0; i <= b.length; i++) matrix[i] = [i];
-  for (let j = 0; j <= a.length; j++) matrix[0][j] = j;
-  for (let i = 1; i <= b.length; i++) {
-    for (let j = 1; j <= a.length; j++) {
-      if (b.charAt(i - 1) === a.charAt(j - 1)) {
-        matrix[i][j] = matrix[i - 1][j - 1];
-      } else {
-        matrix[i][j] = Math.min(matrix[i - 1][j - 1] + 1, Math.min(matrix[i][j - 1] + 1, matrix[i - 1][j] + 1));
-      }
-    }
-  }
-  return matrix[b.length][a.length];
-}
+import { searchGroceries } from '@/lib/grocery/search';
+import { parseGroceryQuery } from '@/lib/grocery/query';
 
 export type CartOptimizationRequest = {
   key: string; 
@@ -63,7 +38,7 @@ export async function optimizeBasket(
     }
     const totalReqQty = reqSizeValue * item.qty;
 
-    const { data } = await supabase.rpc('search_grocery', { search_q: item.key });
+    const { data } = await supabase.rpc('search_grocery_legacy', { search_q: item.key });
     if (!data || !data.sections) continue;
 
     const product = data.sections.find((s: any) => s.key === item.key);
@@ -108,7 +83,7 @@ export async function optimizeBasket(
         storeName: best.store.name,
         storeUrl: best.store.url,
         listingTitle: best.store.listing_title,
-        imageUrl: best.store.image_url || product.image_url,
+        imageUrl: best.store.image_url || '',
         qty: best.packsNeeded 
       });
     });
@@ -211,226 +186,69 @@ export async function optimizeBasket(
 }
 
 export async function processSmartList(listText: string) {
-  const supabase = serverSupabase();
-  if (!supabase) return { error: 'No database connection' };
-
-  const lines = listText.split('\n').map(l => l.trim()).filter(Boolean);
-  const itemsToAdd: any[] = [];
-  const summary: any[] = [];
-  const unitRegexStr = Object.keys(UNIT_MAP).join('|');
-
-  const processLine = async (line: string) => {
-    let searchQ = line;
-    let targetQty = 1;
-    let targetUnit: 'g' | 'ml' | 'pc' = 'pc';
-
-    let match = line.match(new RegExp(`^(.*?)\\s+(?:-|of\\s)?\\s*((\\d+(?:\\.\\d+)?)\\s*(${unitRegexStr}))\\s*$`, 'i'));
-    
-    if (match) {
-      searchQ = match[1].trim();
-      let rawQty = parseFloat(match[3]);
-      let rawUnit = match[4].toLowerCase();
-      
-      targetUnit = UNIT_MAP[rawUnit];
-      if (['kg', 'kilo', 'kilogram', 'kilograms', 'kgs', 'l', 'lt', 'ltr', 'liter', 'liters', 'litre'].includes(rawUnit)) {
-        rawQty *= 1000;
-      }
-      if (rawUnit === 'dozen') rawQty *= 12;
-      targetQty = rawQty;
-    } else {
-      match = line.match(new RegExp(`^(\\d+(?:\\.\\d+)?)\\s*(${unitRegexStr})\\s+(?:of\\s)?(.*)$`, 'i'));
-      if (match) {
-        let rawQty = parseFloat(match[1]);
-        let rawUnit = match[2].toLowerCase();
-        searchQ = match[3].trim();
-        
-        targetUnit = UNIT_MAP[rawUnit];
-        if (['kg', 'kilo', 'kilogram', 'kilograms', 'kgs', 'l', 'lt', 'ltr', 'liter', 'liters', 'litre'].includes(rawUnit)) {
-          rawQty *= 1000;
-        }
-        if (rawUnit === 'dozen') rawQty *= 12;
-        targetQty = rawQty;
-      }
-    }
-
-    const { data } = await supabase.rpc('search_grocery', { search_q: searchQ });
-    
-    if (!data || !data.sections || data.sections.length === 0) {
-      return { items: [], summaryItem: { line, status: 'miss', msg: 'Item not found in any store' } };
-    }
-
-    // Trust the database's fuzzy match for the base product (e.g. Apple)
-    const topProduct = data.sections[0];
-    const searchClean = searchQ.toLowerCase();
-    const titleClean = topProduct.title.toLowerCase();
-
-    // 1. Check if the base product is an EXACT word match (so "applee" fails and gets flagged as a typo)
-    const baseExactRegex = new RegExp(`\\b${titleClean}s?\\b`, 'i');
-    const isBaseExact = baseExactRegex.test(searchClean);
-
-    // 2. Identify Brand
-    let exactBrandVariant = null;
-    let fuzzyBrandVariant = null;
-    let genericVariant = topProduct.variants.find((v: any) => v.brand.toLowerCase() === 'generic' || v.brand.toLowerCase() === 'unknown') || topProduct.variants[0];
-
-    // Isolate extra words to check for brands (strip noise and base title)
-    const searchTokens = searchClean.split(/\s+/).filter(t => {
-      if (['fresh', 'frozen', 'organic', 'raw', '-', 'of'].includes(t)) return false;
-      // If the word is just a typo of the base product (e.g. "applee"), don't treat it as a brand
-      const titleTokens = titleClean.split(/\s+/);
-      for (const tt of titleTokens) {
-        if (getDistance(t, tt) <= 2) return false;
-      }
-      return true;
-    });
-
-    const possibleBrandWords = searchTokens.join(' ').trim();
-
-    for (const v of topProduct.variants) {
-      const brand = v.brand.toLowerCase();
-      if (brand === 'generic' || brand === 'unknown') continue;
-      // Exact string match
-      if (possibleBrandWords.includes(brand) || brand.includes(possibleBrandWords)) {
-        exactBrandVariant = v;
-        break;
-      }
-    }
-
-    // If no exact match, mathematically check for typos (e.g. "rocket" -> "rockit")
-    if (!exactBrandVariant && possibleBrandWords.length > 2) {
-      for (const v of topProduct.variants) {
-        const brand = v.brand.toLowerCase();
-        if (brand === 'generic' || brand === 'unknown') continue;
-        for (const token of searchTokens) {
-          if (token.length > 2 && getDistance(token, brand) <= 2) {
-            fuzzyBrandVariant = v;
-            break;
+  if (typeof listText !== 'string' || listText.length > 10000) return {error:'List is too long.'};
+  const lines = listText.split(/\n|;|,\s+/).map(l=>l.trim()).filter(Boolean);
+  if (lines.length>50) return {error:'Please use at most 50 list lines.'};
+  const items:any[]=[];
+  const summary:any[]=[];
+  // Bounded concurrency. Search interpretation is shared with browsing and autocomplete.
+  const resolve=async (line:string)=>{
+    const parsed=parseGroceryQuery(line,'list');
+    const miss=(msg:string)=>({items:[],summaryItem:{line,status:'miss',msg}});
+    if(parsed.error) return miss(parsed.error);
+    if(!parsed.text) return miss('Specify a product name.');
+    try {
+      const data=await searchGroceries(line,{mode:'list',limit:100});
+      const candidates:any[]=[];
+      for(const section of data.sections) {
+        for(const variant of section.variants||[]) {
+          let best:any=null;
+          for(const size of variant.sizes||[]) {
+            const pack=Number(size.size_value);
+            if(!Number.isFinite(pack)||pack<=0) continue;
+            if(parsed.quantity&&size.size_unit!==parsed.quantity.unit) continue;
+            if(parsed.packQuantity&&(size.size_unit!==parsed.packQuantity.unit||pack!==parsed.packQuantity.value)) continue;
+            const qty=parsed.packCount??(parsed.quantity?Math.ceil(parsed.quantity.value/pack):1);
+            if(!Number.isSafeInteger(qty)||qty<1||qty>10000) continue;
+            for(const store of size.stores||[]) {
+              const price=Number(store.price);
+              if(store.inStock!==true||!Number.isFinite(price)||price<=0) continue;
+              const cost=Math.round(price*100)*qty;
+              const excess=parsed.quantity?qty*pack-parsed.quantity.value:0;
+              if(parsed.filters.max_price&&cost>Number(parsed.filters.max_price)*100) continue;
+              if(!best||cost<best.cost||(cost===best.cost&&excess<best.excess)) {
+                best={cost,excess,qty,section,variant,size,store,price};
+              }
+            }
           }
+          if(best) candidates.push(best);
         }
-        if (fuzzyBrandVariant) break;
       }
-    }
-
-    // Helper to generate line items
-    const getVariantLineItems = (variant: any) => {
-      if (!variant || !variant.sizes || variant.sizes.length === 0) return [];
-
-      const normalizedDbSizes = variant.sizes.map((s: any) => {
-        let u = s.size_unit.toLowerCase();
-        let val = s.size_value;
-        let mappedUnit = UNIT_MAP[u] || 'pc';
-        if (['kg', 'l'].includes(u)) val *= 1000;
-        return { ...s, normalizedVal: val, mappedUnit };
+      candidates.sort((a,b)=>b.section.relevance-a.section.relevance||a.cost-b.cost||a.excess-b.excess);
+      if(!candidates.length) return miss('No available compatible product or pack was found.');
+      const makeItem=(c:any)=>({
+        id:c.store.id || `${c.section.key}-${c.variant.variant_label}-${c.size.sizeKey}-${c.store.name}-${c.price}`,
+        productKey:c.section.legacy_key||c.section.key,title:c.section.title,variantLabel:c.variant.variant_label,
+        sizeKey:c.size.sizeKey,sizeLabel:formatNormalizedUnit(c.size.size_value,c.size.size_unit),
+        price:c.price,storeName:c.store.name,storeUrl:c.store.url,listingTitle:c.store.listing_title,
+        imageUrl:c.store.image_url||'',qty:c.qty,
       });
-
-      let validSizes = normalizedDbSizes.filter((s: any) => s.mappedUnit === targetUnit);
-      if (validSizes.length === 0) validSizes = normalizedDbSizes;
-
-      validSizes.sort((a: any, b: any) => b.normalizedVal - a.normalizedVal);
-      const smallestAvailable = validSizes[validSizes.length - 1];
-      const selectedSizes = [];
-
-      let remaining = targetQty;
-      if (targetQty <= smallestAvailable.normalizedVal) {
-        selectedSizes.push(smallestAvailable);
-      } else {
-        for (const size of validSizes) {
-          while (remaining >= size.normalizedVal) {
-            selectedSizes.push(size);
-            remaining -= size.normalizedVal;
-          }
-        }
-        if (remaining > 0) selectedSizes.push(smallestAvailable);
+      const first=candidates[0];
+      const corrected=data.interpreted?.corrected_query;
+      const label=(c:any)=>`${c.store.listing_title||c.section.title} · ${c.store.name} · ${c.qty} × ${formatNormalizedUnit(c.size.size_value,c.size.size_unit)} · AED ${(c.cost/100).toFixed(2)}`;
+      // Only auto add when there is one unambiguous variant, no correction and no excess quantity.
+      if(candidates.length===1 && data.total===1 && !corrected && !!(parsed.quantity||parsed.packCount) && first.excess===0 && first.section.relevance>=51000) {
+        return {items:[makeItem(first)],summaryItem:{line,status:'success',msg:`Added ${label(first)}`}};
       }
-
-      const lineItemsToAdd: any[] = [];
-      selectedSizes.forEach(size => {
-        const bestStore = size.stores[0];
-        if (!bestStore) return;
-        lineItemsToAdd.push({
-          id: `${topProduct.key}-${variant.variant_label}-${size.sizeKey}-${bestStore.name}-${bestStore.price}`,
-          productKey: topProduct.key,
-          sizeKey: size.sizeKey,
-          title: topProduct.title,
-          variantLabel: variant.variant_label,
-          sizeLabel: formatNormalizedUnit(size.size_value, size.size_unit),
-          price: bestStore.price,
-          storeName: bestStore.name,
-          storeUrl: bestStore.url,
-          listingTitle: bestStore.listing_title,
-          imageUrl: bestStore.image_url || topProduct.image_url,
-          qty: 1
-        });
-      });
-      return lineItemsToAdd;
-    };
-
-    // --- OUTCOME ROUTING ---
-
-    // Case 1: Brand is a typo (e.g. "rocket" -> "rockit") -> Give 3 options
-    if (!exactBrandVariant && fuzzyBrandVariant) {
-        return {
-           items: [],
-           summaryItem: {
-             line,
-             status: 'suggestion',
-             msg: `Did you mean ${fuzzyBrandVariant.brand} ${topProduct.title}?`,
-             choices: [
-               { label: `Add ${fuzzyBrandVariant.brand}`, items: getVariantLineItems(fuzzyBrandVariant) },
-               { label: `Add Generic`, items: getVariantLineItems(genericVariant) }
-             ]
-           }
-        };
-    }
-
-    // Case 2: They typed a brand we completely do not have (e.g. "Dole") -> Offer Generic
-    if (!exactBrandVariant && !fuzzyBrandVariant && possibleBrandWords.length > 2) {
-        return {
-           items: [],
-           summaryItem: {
-             line,
-             status: 'suggestion',
-             msg: `Couldn't find brand "${possibleBrandWords}". Add Generic ${topProduct.title}?`,
-             choices: [
-               { label: `Add Generic`, items: getVariantLineItems(genericVariant) }
-             ]
-           }
-        };
-    }
-
-    // Case 3: Base is wrong/fuzzy (e.g. "applee" or "rockit applee") -> Give 2 options (Yes / Discard)
-    if (!isBaseExact) {
-       const targetVariant = exactBrandVariant || genericVariant;
-       const brandLabel = targetVariant.brand !== 'Generic' && targetVariant.brand !== 'Unknown' ? `${targetVariant.brand} ` : '';
-       return {
-          items: [],
-          summaryItem: {
-             line,
-             status: 'suggestion',
-             msg: `Did you mean ${brandLabel}${topProduct.title}?`,
-             choices: [
-               { label: `Yes, add it`, items: getVariantLineItems(targetVariant) }
-             ]
-          }
-       };
-    }
-
-    // Case 4: Everything is exact (e.g. "apple" or "rockit apple") -> Silent Add
-    const targetVariant = exactBrandVariant || genericVariant;
-    return {
-       items: getVariantLineItems(targetVariant),
-       summaryItem: { line, status: 'success', msg: 'Added perfectly' }
-    };
+      const choices=candidates.slice(0,5).map(c=>({label:label(c),items:[makeItem(c)]}));
+      return {items:[],summaryItem:{line,status:'suggestion',msg:corrected?`Did you mean ${corrected}? Choose an available product.`:'Confirm the product, brand and pack before adding.',choices}};
+    } catch(error) { console.error('Smart grocery search:',error); return miss('Search failed. Please retry this item.'); }
   };
-
-  const results = await Promise.all(lines.map(line => processLine(line)));
-
-  results.forEach(res => {
-    if (res.items.length > 0) itemsToAdd.push(...res.items);
-    summary.push(res.summaryItem);
-  });
-
-  return { items: itemsToAdd, summary };
+  for(let i=0;i<lines.length;i+=5) {
+    const batch=await Promise.all(lines.slice(i,i+5).map(resolve));
+    for(const result of batch) {items.push(...result.items);summary.push(result.summaryItem);}
+  }
+  return {items,summary};
 }
 
 export async function extractTextFromImage(base64Image: string) {
