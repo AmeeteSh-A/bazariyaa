@@ -9,6 +9,8 @@ import type { GroceryCategory } from '@/types';
 import { useCart } from '@/components/Cart';
 import { processSmartList, extractTextFromImage } from '../actions';
 import SearchBar from '@/components/SearchBar';
+import { formatNormalizedUnit } from '@/utils/format';
+import { pageNumbers } from '@/lib/grocery/pagination';
 
 type Sort = 'relevance' | 'price' | 'unit';
 
@@ -31,7 +33,8 @@ export default function GrocerySearch({
   const activeCat = categories.find(c => c.id === activeCatId);
   const q = (params.get('q') ?? '').toLowerCase();
   const isExactSearch = params.get('exact') === '1';
-  const expandKey = (params.get('expand') ?? '').toLowerCase();
+  const [expandKey,setExpandKey] = useState((params.get('expand') ?? '').toLowerCase());
+  useEffect(()=>setExpandKey((params.get('expand')??'').toLowerCase()),[params]);
 
   const [searchQuery, setSearchQuery] = useState(params.get('q') || '');
   const [activeBrand, setActiveBrand] = useState('All');
@@ -72,7 +75,7 @@ export default function GrocerySearch({
   };
 
   const handleExpandProduct = (p: PostgresGroceryProduct) => {
-    updateUrl({ expand: p.key }, { scroll: false });
+    setExpandKey(prev=>prev===p.key.toLowerCase()?'':p.key.toLowerCase());
   };
 
   const sections = searchResults?.sections || [];
@@ -84,9 +87,17 @@ export default function GrocerySearch({
   const activeCorrectedQuery = !isExactSearch ? searchResults?.interpreted?.corrected_query : null;
   const activeFuzzyFrom = activeCorrectedQuery ? q : null;
   const products = sections;
-  const offset = Math.max(0, Number.parseInt(params.get('offset') || '0', 10) || 0);
+  const offset = Math.floor(Math.min(100000,Math.max(0, Number.parseInt(params.get('offset') || '0', 10) || 0))/50)*50;
   const total = searchResults?.total ?? products.length;
   const selectedUnit = params.get('unit') || '';
+  const preferredQuantity=searchResults?.interpreted?.quantity;
+  const packPattern=searchResults?.interpreted?.pack_pattern;
+  const effectiveMax=searchResults?.interpreted?.filters?.max_price;
+  const currentPage=Math.floor(offset/50)+1;
+  const pageCount=Math.max(1,Math.ceil(total/50));
+  const [pageEntry,setPageEntry]=useState(String(currentPage));
+  useEffect(()=>setPageEntry(String(currentPage)),[currentPage]);
+  const goToPage=(n:number)=>{if(Number.isInteger(n)&&n>=1&&n<=pageCount&&n!==currentPage)updateUrl({offset:String((n-1)*50),expand:null});};
 
   const expandedSection = useMemo(() => {
     if (!expandKey) return null;
@@ -126,7 +137,7 @@ export default function GrocerySearch({
         const minPrice = sortedStores[0].inStock === true ? Number(sortedStores[0].price) : Infinity;
         const minUnitPrice = s.size_value > 0 ? minPrice / s.size_value : s.from_unit_price || 0;
         items.push({
-          id: `${expandedSection.key}-${v.brand}-${v.form}-${v.is_organic}-${s.sizeKey}`,
+          id: `${expandedSection.key}-${v.variant}-${v.brand}-${v.form}-${v.is_organic}-${v.origin}-${v.variety}-${s.sizeKey}`,
           variant: v,
           size: { ...s, stores: sortedStores },
           minPrice,
@@ -143,13 +154,6 @@ export default function GrocerySearch({
     }
     return items;
   }, [expandedSection, activeBrand, activeForm, sort, selectedUnit]);
-
-  const relatedProducts = useMemo(() => {
-    if (!expandedSection) return products;
-    return products.filter((p: any) => p.key !== expandedSection.key);
-  }, [products, expandedSection]);
-
-  const visibleProducts = expandedSection ? relatedProducts : products;
 
   const submitList = async (t: string) => {
     if (!t.trim()) return;
@@ -277,19 +281,20 @@ export default function GrocerySearch({
       <div className="gs-layout">
         <aside className="gs-side" aria-label="Grocery categories">
           <div className="faint" style={{ fontSize: 12, fontWeight: 600, textTransform: 'uppercase', padding: '0 12px 10px' }}>Grocery</div>
-          <button type="button" className="gs-cat" aria-current={!activeCatId} onClick={()=>updateUrl({category:null,q:null,brand:null,form:null,type:null,retailer:null,unit:null,origin:null,variety:null,min:null,max:null,organic:null,stock:null,expand:null,exact:null})}>All categories</button>
+          <button type="button" className="gs-cat" aria-current={!activeCatId} onClick={()=>updateUrl({category:null,q:null,brand:null,form:null,type:null,retailer:null,unit:null,origin:null,variety:null,variant:null,size:null,min:null,max:null,organic:null,stock:null,expand:null,exact:null})}>All categories</button>
           {categories.map(c => (
-            <button key={c.id} type="button" className="gs-cat" aria-current={c.id === activeCat?.id} onClick={() => updateUrl({ category: c.id, q: null, expand: null, brand:null,form:null,type:null,retailer:null,unit:null,origin:null,variety:null,min:null,max:null,organic:null,stock:null,exact:null })}>
+            <button key={c.id} type="button" className="gs-cat" aria-current={c.id === activeCat?.id} onClick={() => updateUrl({ category: c.id, q: null, expand: null, brand:null,form:null,type:null,retailer:null,unit:null,origin:null,variety:null,variant:null,size:null,min:null,max:null,organic:null,stock:null,exact:null })}>
               <span className="gs-cat__ic">{c.icon}</span>{c.name}<span className="gs-cat__n">{c.count}</span>
             </button>
           ))}
 
-          {forms.length > 0 && (
+          {(forms.length > 0 || activeForm !== 'All') && (
             <>
               <div className="faint" style={{ fontSize: 12, fontWeight: 600, textTransform: 'uppercase', padding: '24px 12px 10px' }}>Form</div>
               <button type="button" className="gs-cat" aria-current={activeForm === 'All'} onClick={() => { setActiveForm('All'); updateUrl({ form: 'All', expand:null }); }}>
                 <span className="gs-cat__ic">🍽️</span>All Forms
               </button>
+              {activeForm!=='All'&&!forms.some((f:any)=>f.value===activeForm)&&<span className="muted">{activeForm} (0)</span>}
               {forms.map((f: any) => (
                 <button key={f.value} type="button" className="gs-cat" aria-current={activeForm === f.value} onClick={() => { setActiveForm(f.value); updateUrl({ form: f.value, expand:null }); }}>
                   <span className="gs-cat__ic">📦</span>{f.value} <span className="gs-cat__n">{f.count}</span>
@@ -298,7 +303,7 @@ export default function GrocerySearch({
             </>
           )}
 
-          {types.length > 0 && (
+          {(types.length > 0 || activeType !== 'All') && (
             <>
               <div className="faint" style={{ fontSize: 12, fontWeight: 600, textTransform: 'uppercase', padding: '24px 12px 10px' }}>Types</div>
               <button type="button" className="gs-cat" aria-current={activeType === 'All'} onClick={() => { setActiveType('All'); updateUrl({ type: 'All', expand:null }, { scroll: false }); gridTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>
@@ -330,6 +335,7 @@ export default function GrocerySearch({
           <div style={{ position: 'relative', marginBottom: 20 }}>
             <div className="scroll-x" ref={subsRef} style={{ paddingRight: 44 }} role="group" aria-label="Brands">
               <button type="button" className="chip" aria-pressed={activeBrand === 'All'} onClick={() => { setActiveBrand('All'); updateUrl({ brand: 'All', expand:null }, { scroll: false }); }}>All Brands</button>
+              {activeBrand!=='All'&&!brands.some((b:any)=>b.value===activeBrand)&&<span className="muted">{activeBrand} (0)</span>}
               {brands.map((b: any) => (
                 <button key={b.value} type="button" className="chip" aria-pressed={b.value === activeBrand} onClick={() => { setActiveBrand(b.value); updateUrl({ brand: b.value, expand:null }, { scroll: false }); }}>
                   {b.value} ({b.count})
@@ -358,24 +364,54 @@ export default function GrocerySearch({
           </div>
 
           <div className="row" style={{gap:8,flexWrap:'wrap',marginBottom:16}}>
-            <label>Retailer <select className="chip" value={params.get('retailer')||''} onChange={e=>updateUrl({retailer:e.target.value||null,expand:null})}>
-              <option value="">All retailers</option>{(facets.retailer||[]).map((r:any)=><option key={r.value} value={r.value}>{r.value} ({r.count})</option>)}
-            </select></label>
-            <label>Unit <select className="chip" value={selectedUnit} onChange={e=>updateUrl({unit:e.target.value||null,expand:null})}>
-              <option value="">All units</option><option value="g">Weight</option><option value="ml">Volume</option><option value="pc">Count</option>
-            </select></label>
-            {['variety','origin'].map(key=>((facets[key]||[]).length>0||params.get(key))&&<label key={key}>{key==='variety'?'Variety':'Origin'} <select className="chip" value={params.get(key)||''} onChange={e=>updateUrl({[key]:e.target.value||null,expand:null})}>
-              <option value="">All</option>{(facets[key]||[]).map((v:any)=><option key={v.value} value={v.value}>{v.value} ({v.count})</option>)}
-            </select></label>)}
+            {([
+              ['retailer', 'Retailer'],
+              ['unit', 'Unit'],
+              ['variety', 'Variety'],
+              ['origin', 'Origin']
+            ] as const).map(([key, label]) => {
+              const options=facets[key]||[];const selected=params.get(key)||'';
+              if(!options.length&&!selected)return null;
+              return <label key={key}>{label} <select className="chip" value={selected} onChange={e=>updateUrl({[key]:e.target.value||null,expand:null,...(key==='unit'?{size:null}:{})})}>
+                <option value="">All</option>
+                {selected&&!options.some((v:any)=>v.value===selected)&&<option value={selected}>{selected} (0)</option>}
+                {options.map((v:any)=><option key={v.value} value={v.value}>{v.label||v.value} ({v.count})</option>)}
+              </select></label>;
+            })}
             <form key={`${params.get('min')||''}-${params.get('max')||''}`} className="row" style={{gap:4}} onSubmit={e=>{e.preventDefault();const data=new FormData(e.currentTarget);updateUrl({min:String(data.get('min')||'')||null,max:String(data.get('max')||'')||null,expand:null});}}>
               <label>Price AED <input name="min" type="number" min="0" step="0.01" placeholder="Min" defaultValue={params.get('min')||''} style={{width:70}}/></label>
               <input name="max" type="number" min="0" step="0.01" placeholder="Max" aria-label="Maximum price" defaultValue={params.get('max')||''} style={{width:70}}/>
               <button className="chip" type="submit">Apply</button>
             </form>
-            <label><input type="checkbox" checked={params.get('organic')==='1'} onChange={e=>updateUrl({organic:e.target.checked?'1':null,expand:null})}/> Organic only</label>
-            <label><input type="checkbox" checked={params.get('stock')==='1'} onChange={e=>updateUrl({stock:e.target.checked?'1':null,expand:null})}/> In stock only</label>
+            <label>
+  <input
+    type="checkbox"
+    checked={params.get('organic') === '1'}
+    onChange={e => updateUrl({
+      organic: e.target.checked ? '1' : null,
+      expand: null
+    })}
+  />
+  {' '}Organic only
+</label>
+
+<label>
+  <input
+    type="checkbox"
+    checked={params.get('stock') === '1'}
+    onChange={e => updateUrl({
+      stock: e.target.checked ? '1' : null,
+      expand: null
+    })}
+  />
+  {' '}In stock only
+</label>
           </div>
-          {sort==='unit'&&!selectedUnit&&<p className="muted">Choose weight, volume or count to compare unit prices. Until then results use relevance order.</p>}
+          {(preferredQuantity||typeof effectiveMax==='number')&&<div className="row" style={{gap:8,flexWrap:'wrap',marginBottom:12}}>
+            {preferredQuantity&&<span className="chip">Preferred pack: {formatNormalizedUnit(preferredQuantity.value,preferredQuantity.unit)}</span>}
+            {typeof effectiveMax==='number'&&<span className="chip">Maximum price: AED {effectiveMax}</span>}
+          </div>}
+          {sort==='unit' &&!selectedUnit&&<p className="muted">Choose weight, volume or count to compare unit prices. Until then results use relevance order.</p>}
           {searchError && <div role="alert" className="card" style={{padding:16}}>{searchError} <button className="chip" onClick={()=>router.refresh()}>Retry</button></div>}
           {activeCorrectedQuery && activeFuzzyFrom && (
             <div style={{ marginBottom: 16, fontSize: 13.5, lineHeight: 1.6 }}>
@@ -408,87 +444,26 @@ export default function GrocerySearch({
             </div>
           )}
 
-          {expandedSection ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
-              <div ref={gridTopRef} style={{ scrollMarginTop: '20px' }} />
-
-              <div>
-                <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, gap: 12, flexWrap: 'wrap' }}>
-                  <div className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className="chip"
-                      onClick={() => updateUrl({ expand: null }, { scroll: false })}
-                      style={{ padding: '6px 12px', fontSize: 12.5, cursor: 'pointer' }}
-                    >
-                      ← Grouped view
-                    </button>
-                    <h3 className="h3" style={{ fontSize: 18, margin: 0 }}>
-                      All {expandedSection.title} options
-                      <span className="muted" style={{ fontWeight: 500, fontSize: 14 }}> ({expandedCards.length})</span>
-                    </h3>
-                  </div>
-                </div>
-
-                {expandedCards.length > 0 ? (
-                  <div className="ggrid">
-                    {expandedCards.map((item) => (
-                      <GroceryGridCard
-                        key={item.id}
-                        productKey={expandedSection.legacy_key || expandedSection.key}
-                        title={expandedSection.title}
-                        fallbackImage={expandedSection.image_url}
-                        variant={item.variant}
-                        size={item.size}
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <div className="card" style={{ padding: 32, textAlign: 'center' }}>
-                    <b style={{ display: 'block' }}>No matching options for this filter</b>
-                    <span className="muted" style={{ fontSize: 13 }}>Try clearing the brand or form filter above.</span>
-                  </div>
-                )}
-              </div>
-
-              {relatedProducts.length > 0 && (
-                <div>
-                  <div style={{ marginBottom: 12 }}>
-                    <h3 className="h3" style={{ fontSize: 18, margin: 0 }}>
-                      Related items
-                      <span className="muted" style={{ fontWeight: 500, fontSize: 14 }}> ({relatedProducts.length})</span>
-                    </h3>
-                  </div>
-                  <div style={{ display: 'grid', gap: 12 }}>
-                    {visibleProducts.map((p: any, idx: number) => (
-                      <GroceryCard
-                        key={`${p.key}-${idx}`}
-                        p={p}
-                        preferredBrand={activeBrand === 'All' ? null : activeBrand}
-                        sort={sort} unit={selectedUnit}
-                        onExpand={handleExpandProduct}
-                      />
-                    ))}
-                    
-                  </div>
-                </div>
-              )}
-            </div>
-          ) : products.length ? (
-            <div style={{ display: 'grid', gap: 12 }}>
-              <div ref={gridTopRef} style={{ scrollMarginTop: '20px' }} />
-
-              {visibleProducts.map((p: any, idx: number) => (
-                <GroceryCard
-                  key={`${p.key}-${idx}`}
-                  p={p}
-                  preferredBrand={activeBrand === 'All' ? null : activeBrand}
-                        sort={sort} unit={selectedUnit}
-                  onExpand={handleExpandProduct}
-                />
-              ))}
-
-              
+          {products.length ? (
+            <div style={{display:'grid',gap:12}}>
+              <div ref={gridTopRef} style={{scrollMarginTop:'20px'}}/>
+              {products.map((p:any)=>{
+                const open=expandedSection?.key===p.key;
+                return <div key={p.key} style={{display:'grid',gap:12,minWidth:0}}>
+                  <GroceryCard p={p} preferredBrand={activeBrand==='All'?null:activeBrand} sort={sort} unit={selectedUnit}
+                    preferredQuantity={preferredQuantity} packPattern={packPattern} expanded={open} onExpand={handleExpandProduct}/>
+                  {open&&<section aria-label={`All ${p.title} options`} style={{padding:'12px 0 18px',minWidth:0}}>
+                    <div className="row" style={{justifyContent:'space-between',flexWrap:'wrap',marginBottom:12}}>
+                      <h3 className="h3" style={{fontSize:18,margin:0}}>All {p.title} options ({expandedCards.length})</h3>
+                      <button className="chip" onClick={()=>setExpandKey('')}>Collapse</button>
+                    </div>
+                    <div className="ggrid">
+                      {expandedCards.map(item=><GroceryGridCard key={item.id} productKey={item.variant.legacy_key||p.legacy_key||p.key}
+                        title={p.title} fallbackImage={p.image_url} variant={item.variant} size={item.size}/>)}
+                    </div>
+                  </section>}
+                </div>;
+              })}
             </div>
           ) : !searchError ? (
             <div className="card" style={{ padding: 48, textAlign: 'center' }}>
@@ -497,11 +472,19 @@ export default function GrocerySearch({
               <span className="muted" style={{ fontSize: 13.5 }}>Try another brand or search for a specific item.</span>
             </div>
           ) : null}
-          {!searchError && (offset>0 || searchResults?.next_cursor!=null) && <div className="row" style={{justifyContent:'center',gap:12,marginTop:20}}>
-            <button className="chip" disabled={offset===0} onClick={()=>updateUrl({offset:String(Math.max(0,offset-50)),expand:null})}>Previous</button>
-            <span>Page {Math.floor(offset/50)+1}</span>
-            <button className="chip" disabled={searchResults?.next_cursor==null} onClick={()=>updateUrl({offset:String(searchResults?.next_cursor),expand:null})}>Next</button>
-          </div>}
+          {!searchError && total>0 && <nav aria-label="Grocery result pages" style={{display:'grid',justifyItems:'center',gap:12,marginTop:24}}>
+            <span className="muted">Page {currentPage} of {pageCount}</span>
+            <div className="row" style={{justifyContent:'center',gap:6,flexWrap:'wrap'}}>
+              <button className="chip" disabled={currentPage<=1} onClick={()=>goToPage(currentPage-1)}>Previous</button>
+              {pageNumbers(currentPage,pageCount).map((n,i)=>n===null?<span key={`gap-${i}`} aria-hidden="true">…</span>:<button className="chip" key={n} aria-current={n===currentPage?'page':undefined} aria-pressed={n===currentPage} disabled={n===currentPage} onClick={()=>goToPage(n)}>{n}</button>)}
+              <button className="chip" disabled={currentPage>=pageCount} onClick={()=>goToPage(currentPage+1)}>Next</button>
+            </div>
+            <form className="row" style={{gap:8}} onSubmit={e=>{e.preventDefault();goToPage(Number(pageEntry));}}>
+              <label>Go to page <input type="number" min={1} max={pageCount} step={1} required value={pageEntry} onChange={e=>setPageEntry(e.target.value)} style={{width:85}}/></label>
+              <button type="submit" className="chip">Go</button>
+            </form>
+          </nav>}
+
         </div>
       </div>
 

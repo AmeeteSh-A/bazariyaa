@@ -191,7 +191,6 @@ export async function processSmartList(listText: string) {
   if (lines.length>50) return {error:'Please use at most 50 list lines.'};
   const items:any[]=[];
   const summary:any[]=[];
-  // Bounded concurrency. Search interpretation is shared with browsing and autocomplete.
   const resolve=async (line:string)=>{
     const parsed=parseGroceryQuery(line,'list');
     const miss=(msg:string)=>({items:[],summaryItem:{line,status:'miss',msg}});
@@ -228,7 +227,7 @@ export async function processSmartList(listText: string) {
       if(!candidates.length) return miss('No available compatible product or pack was found.');
       const makeItem=(c:any)=>({
         id:c.store.id || `${c.section.key}-${c.variant.variant_label}-${c.size.sizeKey}-${c.store.name}-${c.price}`,
-        productKey:c.section.legacy_key||c.section.key,title:c.section.title,variantLabel:c.variant.variant_label,
+        productKey:c.variant.legacy_key||c.section.legacy_key||c.section.key,title:c.section.title,variantLabel:c.variant.variant_label,
         sizeKey:c.size.sizeKey,sizeLabel:formatNormalizedUnit(c.size.size_value,c.size.size_unit),
         price:c.price,storeName:c.store.name,storeUrl:c.store.url,listingTitle:c.store.listing_title,
         imageUrl:c.store.image_url||'',qty:c.qty,
@@ -236,7 +235,6 @@ export async function processSmartList(listText: string) {
       const first=candidates[0];
       const corrected=data.interpreted?.corrected_query;
       const label=(c:any)=>`${c.store.listing_title||c.section.title} · ${c.store.name} · ${c.qty} × ${formatNormalizedUnit(c.size.size_value,c.size.size_unit)} · AED ${(c.cost/100).toFixed(2)}`;
-      // Only auto add when there is one unambiguous variant, no correction and no excess quantity.
       if(candidates.length===1 && data.total===1 && !corrected && !!(parsed.quantity||parsed.packCount) && first.excess===0 && first.section.relevance>=51000) {
         return {items:[makeItem(first)],summaryItem:{line,status:'success',msg:`Added ${label(first)}`}};
       }

@@ -5,15 +5,16 @@ import { inr, formatNormalizedUnit } from '@/utils/format';
 import { HeartIcon } from './Icons';
 import { useCart } from './Cart';
 import { VendorImage } from './VendorImage';
+import { defaultSelection, sortedPackSizes, sortedOffers, matchesPreferred, type PreferredQuantity } from '@/lib/grocery/selection';
 
-export type GroceryStore = { id?: string; name: string; listing_title: string; price: number; inStock: boolean | null; url: string; image_url: string | null; };
+export type GroceryStore = { id?: string; preferred_pack?: boolean; name: string; listing_title: string; price: number; inStock: boolean | null; url: string; image_url: string | null; };
 export type GrocerySize = { sizeKey: string; size_value: number; size_unit: string; from_unit_price: number | null; stores: GroceryStore[]; };
-export type GroceryVariant = { is_organic?: boolean | null; brand: string; variant: string; form: string; variant_label: string; sizes: GrocerySize[]; };
+export type GroceryVariant = { is_organic?: boolean | null; legacy_key?: string; origin?: string|null; variety?: string|null; brand: string; variant: string; form: string; variant_label: string; sizes: GrocerySize[]; };
 export type PostgresGroceryProduct = {
   key: string;
   legacy_key?: string;
   title: string;
-  image_url: string;
+  image_url: string | null;
   variants: GroceryVariant[];
 };
 
@@ -30,23 +31,8 @@ function getStoreBrand(name: string) {
   return { logo: name[0].toUpperCase(), bg: 'var(--violet)', color: '#fff' };
 }
 
-function sortedPackSizes(sizes:GrocerySize[]) {
-  return [...sizes].sort((a,b)=>a.size_unit.localeCompare(b.size_unit)||a.size_value-b.size_value);
-}
-function defaultSelection(variants:GroceryVariant[], preferredBrand?:string|null, sort?:string, unit?:string) {
-  let best={variant:0,size:0}; let bestScore=Infinity;
-  variants.forEach((v,vi)=>{
-    if(preferredBrand && v.brand.toLowerCase()!==preferredBrand.toLowerCase()) return;
-    sortedPackSizes(v.sizes||[]).forEach((size,si)=>{
-      if(unit&&size.size_unit!==unit) return;
-      for(const offer of size.stores||[]) {
-        if(offer.inStock!==true||!Number.isFinite(Number(offer.price))||offer.price<=0) continue;
-        const score=sort==='unit'&&unit?offer.price/size.size_value:offer.price;
-        if(score<bestScore){bestScore=score;best={variant:vi,size:si};}
-      }
-    });
-  });
-  return best;
+function displayVariant(v: GroceryVariant) {
+  return v.variant_label;
 }
 
 export function formatUnitPrice(price: number, size: GrocerySize) {
@@ -61,37 +47,41 @@ export function GroceryCard({
   preferredBrand,
   sort,
   unit,
+  preferredQuantity,
+  packPattern,
+  expanded,
   onExpand
 }: {
   p: PostgresGroceryProduct;
   preferredBrand?: string | null;
   sort?: string;
   unit?: string;
+  preferredQuantity?: PreferredQuantity|null;
+  packPattern?: string|null;
+  expanded?: boolean;
   onExpand?: (p: PostgresGroceryProduct) => void;
 }) {
   const { addToCart } = useCart();
   const [wished, setWished] = useState(false);
-  const [variantIdx, setVariantIdx] = useState(() => defaultSelection(p.variants,preferredBrand,sort,unit).variant);
-  const [sizeIdx, setSizeIdx] = useState(() => defaultSelection(p.variants,preferredBrand,sort,unit).size);
-  const [selectedStoreIndex, setSelectedStoreIndex] = useState(0);
+  const initial=defaultSelection(p.variants,preferredBrand,sort,unit,preferredQuantity,packPattern);
+  const [selection,setSelection]=useState(initial);
+  const {variant:variantIdx,size:sizeIdx,store:selectedStoreIndex}=selection;
   const [hoveredStoreIndex, setHoveredStoreIndex] = useState<number | null>(null);
-
   useEffect(() => {
-    const chosen=defaultSelection(p.variants,preferredBrand,sort,unit);
-    setVariantIdx(chosen.variant); setSizeIdx(chosen.size); setSelectedStoreIndex(0);
-  }, [p.key, preferredBrand, p.variants, sort, unit]);
-
-  const currentVariant = p.variants[variantIdx] || p.variants[0];
-
-  const sortedSizes = sortedPackSizes(currentVariant?.sizes || []);
-
-  const currentSize = sortedSizes[sizeIdx] || sortedSizes[0];
-  const dynamicStores = [...(currentSize?.stores || [])].sort((a, b) => Number(b.inStock === true) - Number(a.inStock === true) || a.price - b.price);
-
-  useEffect(() => {
-    setSelectedStoreIndex(0);
+    setSelection(defaultSelection(p.variants,preferredBrand,sort,unit,preferredQuantity,packPattern));
     setHoveredStoreIndex(null);
-  }, [variantIdx, sizeIdx]);
+  }, [p.key, preferredBrand, p.variants, sort, unit, preferredQuantity?.value, preferredQuantity?.unit, packPattern]);
+  const currentVariant = p.variants[variantIdx] || p.variants[0];
+  const sortedSizes = sortedPackSizes(currentVariant?.sizes || []);
+  const currentSize = sortedSizes[sizeIdx] || sortedSizes[0];
+  const dynamicStores = sortedOffers(currentSize?.stores || []);
+  const setSelectedStoreIndex=(i:number)=>setSelection(prev=>({...prev,store:i}));
+  const chooseVariant=(idx:number)=>{
+    const v=p.variants[idx];
+    const chosen=defaultSelection([v],null,sort,unit,preferredQuantity,packPattern);
+    setSelection({...chosen,variant:idx});setHoveredStoreIndex(null);
+  };
+  const chooseSize=(idx:number)=>{setSelection(prev=>({...prev,size:idx,store:0}));setHoveredStoreIndex(null);};
 
   if (!currentVariant || !currentSize || dynamicStores.length === 0) return null;
 
@@ -114,8 +104,8 @@ export function GroceryCard({
   const handleAddToCart = () => {
     if (activeStore.inStock !== true) return;
     addToCart({
-      id: activeStore.id || `${p.key}-${currentVariant.variant_label}-${currentSize.sizeKey}-${activeStore.name}-${activeStore.price}`,
-      productKey: p.legacy_key || p.key,
+      id: activeStore.id || `${p.key}-${displayVariant(currentVariant)}-${currentSize.sizeKey}-${activeStore.name}-${activeStore.price}`,
+      productKey: currentVariant.legacy_key || p.legacy_key || p.key,
       sizeKey: currentSize.sizeKey,
       title: p.title,
       variantLabel: currentVariant.variant_label,
@@ -167,7 +157,7 @@ export function GroceryCard({
             </svg>
           </a>
           <div className="gcard__img" style={{ width: '100%' }}>
-            <VendorImage src={displayImage} alt={p.title}/>
+            <VendorImage src={displayImage} alt={activeStore.listing_title || p.title}/>
             <button type="button" className={'icon-btn gcard__heart' + (wished ? ' icon-btn--on' : '')} onClick={() => setWished(w => !w)}>
               <HeartIcon size={16} filled={wished} />
             </button>
@@ -182,18 +172,22 @@ export function GroceryCard({
                 type="button"
                 className="gcard__expand-btn"
                 onClick={() => onExpand(p)}
-                title={`View all ${p.title} options`}
-                aria-label={`View all ${p.title} options`}
+                title={`${expanded?"Collapse":"View all"} ${p.title} options`}
+                aria-expanded={!!expanded}
+                aria-label={`${expanded?"Collapse":"View all"} ${p.title} options`}
               >
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <svg style={{transform:expanded?"rotate(-90deg)":"rotate(90deg)"}} width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M5 12h14" />
                   <path d="m12 5 7 7-7 7" />
                 </svg>
               </button>
             )}
-            {p.variants.length === 1 && currentVariant.brand && currentVariant.brand.toLowerCase() !== 'generic' && currentVariant.brand.toLowerCase() !== 'unknown' && (
+            {p.variants.length === 1 &&
+            currentVariant.brand &&
+            currentVariant.brand.toLowerCase() !== 'generic' &&
+            currentVariant.brand.toLowerCase() !== 'unknown' && (
               <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--faint)', background: 'var(--canvas)', padding: '2px 8px', borderRadius: 999 }}>
-                {currentVariant.variant_label}
+                {displayVariant(currentVariant)}
               </span>
             )}
           </div>
@@ -208,10 +202,10 @@ export function GroceryCard({
                     type="button"
                     className="chip chip--soft"
                     aria-pressed={idx === variantIdx}
-                    onClick={() => { setVariantIdx(idx); setSizeIdx(0); }}
+                    onClick={() => chooseVariant(idx)}
                     style={{ padding: isDense ? '3px 9px' : '4px 11px', fontSize: 12 }}
                   >
-                    {v.variant_label}
+                    {displayVariant(v)}
                   </button>
                 );
               })}
@@ -243,7 +237,7 @@ export function GroceryCard({
                 type="button"
                 className="variant"
                 aria-pressed={idx === sizeIdx}
-                onClick={() => setSizeIdx(idx)}
+                onClick={() => chooseSize(idx)}
                 style={!isDense && sortedSizes.length <= 2 ? { padding: '6px 12px' } : undefined}
               >
                 {formatNormalizedUnit(s.size_value, s.size_unit)}
@@ -251,6 +245,10 @@ export function GroceryCard({
             ))}
           </div>
 
+          {preferredQuantity && <div className="muted" style={{fontSize:12,marginTop:6}}>
+            {!initial.preferred ? `Requested ${formatNormalizedUnit(preferredQuantity.value,preferredQuantity.unit)} is not available in these offers.` :
+            matchesPreferred(currentSize,activeStore,preferredQuantity,packPattern) ? 'Requested pack selected' : `Requested ${formatNormalizedUnit(preferredQuantity.value,preferredQuantity.unit)} · viewing another pack`}
+          </div>}
           <div className="row" style={{ marginTop: isDense ? 10 : 12 }}>
             <div className="info info--violet tip" tabIndex={0}>
               <b style={{ fontVariantNumeric: 'tabular-nums' }}>{formatUnitPrice(activeStore.price, currentSize)}</b>
@@ -465,7 +463,7 @@ export function GroceryGridCard({
 }: {
   productKey: string;
   title: string;
-  fallbackImage: string;
+  fallbackImage: string | null;
   variant: GroceryVariant;
   size: GrocerySize;
 }) {
@@ -496,7 +494,7 @@ export function GroceryGridCard({
   const handleAddToCart = () => {
     if (activeStore.inStock !== true) return;
     addToCart({
-      id: activeStore.id || `${productKey}-${variant.variant_label}-${size.sizeKey}-${activeStore.name}-${activeStore.price}`,
+      id: activeStore.id || `${productKey}-${displayVariant(variant)}-${size.sizeKey}-${activeStore.name}-${activeStore.price}`,
       productKey,
       sizeKey: size.sizeKey,
       title,
@@ -542,7 +540,7 @@ export function GroceryGridCard({
         </a>
 
         <div className="ggrid-card__img">
-          <VendorImage src={displayImage} alt={`${variant.variant_label} ${title}`}/>
+          <VendorImage src={displayImage} alt={`${displayVariant(variant)} ${title}`}/>
           <button type="button" className={'icon-btn gcard__heart' + (wished ? ' icon-btn--on' : '')} onClick={() => setWished(w => !w)}>
             <HeartIcon size={15} filled={wished} />
           </button>
@@ -562,7 +560,7 @@ export function GroceryGridCard({
               color: 'var(--violet)'
             }}
           >
-            {variant.variant_label}
+            {displayVariant(variant)}
           </span>
           <span className="variant" aria-pressed="true" style={{ padding: '2px 9px', fontSize: 11.5 }}>
             {formatNormalizedUnit(size.size_value, size.size_unit)}

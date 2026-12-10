@@ -19,5 +19,5 @@ export async function searchGroceries(query: string, options: {
   if (error) throw new Error(error.message);
   if (!data || !Array.isArray(data.sections)) throw new Error('Invalid grocery search response.');
   return { ...data, interpreted: { ...data.interpreted, query: parsed.original,
-    corrected_query: correctedDisplay(parsed,data.interpreted?.corrected_query ?? null), quantity: parsed.quantity } };
+    corrected_query: correctedDisplay(parsed,data.interpreted?.corrected_query ?? null), quantity: parsed.quantity, pack_pattern: parsed.filters.preferred_pack_pattern ?? null, filters } };
 }

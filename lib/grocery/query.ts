@@ -24,6 +24,7 @@ function numberValue(raw: string) {
   },0);
 }
 
+// Browse: explicit quantity is a preferred pack, not a hard filter. Lists: quantity is a fulfillment target.
 export function parseGroceryQuery(raw: string, mode: 'browse' | 'list' = 'browse'): ParsedGroceryQuery {
   const original = raw.trim();
   const filters: GroceryFilters = {};
@@ -55,10 +56,12 @@ export function parseGroceryQuery(raw: string, mode: 'browse' | 'list' = 'browse
     text=text.replace(m[0],' ').replace(/^\s*of\s+/i,'');
     if (quantityPattern.test(text)) return {original,text:'',filters,error:'Specify one quantity per product.'};
     if(mode==='browse') {
-      filters.quantity=value; filters.quantity_unit=unit;
-      if(m[1]) filters.pack_pattern=m[0].trim().toLowerCase().replace(/×/g,'x').replace(/\s+/g,'');
+      filters.preferred_quantity=value; filters.preferred_unit=unit;
+      if(m[1]) filters.preferred_pack_pattern=m[0].trim().toLowerCase().replace(/×/g,'x').replace(/\s+/g,'');
     }
   }
+  // Pack counts are distinct from product measurement counts. Only handle explicit packaging
+  // instructions in list mode; no conversion from a box/bottle to grams or millilitres.
   if (mode==='list' && !quantity) {
     const packs=text.match(/(?:^|\s)(\d+)\s*(?:packs?|packets?|pkts?|boxes?|bottles?|pouches?|tins?|cans?)(?=\s|$)/i);
     if(packs) {
@@ -70,6 +73,7 @@ export function parseGroceryQuery(raw: string, mode: 'browse' | 'list' = 'browse
   if (/\borganic\b/.test(text) && !/\b(?:non[ -]organic|not organic)\b/.test(text)) {
     filters.organic_required=true; text=text.replace(/\borganic(?:\s+only)?\b/g,' ').replace(/\bonly\s*$/,' ');
   }
+  // Explicit verified form constraints; never strip "fresh" from a potential brand name.
   for (const form of ['frozen','dried','canned']) {
     if(new RegExp(`\\b${form}\\b`).test(text)) { filters.required_form=form; break; }
   }
@@ -83,9 +87,10 @@ export function parseGroceryQuery(raw: string, mode: 'browse' | 'list' = 'browse
 
 export function correctedDisplay(parsed: ParsedGroceryQuery, corrected: string | null): string | null {
   if(!corrected) return null;
+  // Reconstruct constraints removed by parsing so clicking the correction cannot drop them.
   const parts=[corrected];
   if(parsed.filters.organic_required) parts.unshift('organic');
-  if(parsed.filters.pack_pattern) parts.push(String(parsed.filters.pack_pattern));
+  if(parsed.filters.preferred_pack_pattern) parts.push(String(parsed.filters.preferred_pack_pattern));
   else if(parsed.packQuantity && parsed.packCount) parts.push(`${parsed.packCount} x ${parsed.packQuantity.value}${parsed.packQuantity.unit}`);
   else if(parsed.quantity) parts.push(`${parsed.quantity.value}${parsed.quantity.unit}`);
   else if(parsed.packCount) parts.push(`${parsed.packCount} packs`);

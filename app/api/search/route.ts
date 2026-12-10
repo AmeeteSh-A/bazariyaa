@@ -3,6 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { parseQuery } from "../../../lib/search/queryParser";
 import { inr } from "../../../utils/format";
 import { searchGroceries } from "@/lib/grocery/search";
+import { defaultSelection, sortedPackSizes, sortedOffers } from "@/lib/grocery/selection";
 import { parseGroceryQuery } from "@/lib/grocery/query";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
@@ -45,7 +46,12 @@ export async function GET(request: Request) {
       const mapped=(data.sections||[]).map((sec:any,idx:number)=>{
         const stores=sec.variants.flatMap((v:any)=>v.sizes.flatMap((s:any)=>s.stores.map((st:any)=>({...st,brand:v.brand}))));
         const available=stores.filter((st:any)=>st.inStock===true&&Number(st.price)>0).sort((a:any,b:any)=>Number(a.price)-Number(b.price));
-        const offer=available[0];
+        const preferred=data.interpreted?.quantity;
+        const chosen=defaultSelection(sec.variants,null,'price',undefined,preferred,data.interpreted?.pack_pattern);
+        const v=sec.variants[chosen.variant];
+        const size=v&&sortedPackSizes(v.sizes)[chosen.size];
+        const st=size&&sortedOffers(size.stores)[chosen.store];
+        const offer=st?.inStock===true?{...st,brand:v.brand}:available[0];
         const count=new Set(stores.map((st:any)=>st.name)).size;
         const url=new URLSearchParams({q:data.interpreted.corrected_query||trimmed,expand:sec.key,type:sec.key});
         if(sec.relevance===30000) url.set("prefix","1");
