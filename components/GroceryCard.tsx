@@ -35,11 +35,51 @@ function displayVariant(v: GroceryVariant) {
   return v.variant_label;
 }
 
-export function formatUnitPrice(price: number, size: GrocerySize) {
-  if (!(size.size_value > 0) || !(price > 0)) return '—';
-  const u=size.size_unit.toLowerCase();
-  const scale=u==='g'||u==='ml'?1000:1;
-  return `${inr(price / size.size_value * scale)}/${u==='g'?'kg':u==='ml'?'L':u}`;
+export function formatUnitPrice(
+  price: number,
+  size: GrocerySize
+) {
+  let quantity = Number(size.size_value);
+  let unit = size.size_unit.toLowerCase().trim();
+
+  if (
+    !Number.isFinite(quantity) ||
+    !Number.isFinite(price) ||
+    quantity <= 0 ||
+    price <= 0
+  ) {
+    return '—';
+  }
+
+  if (unit === 'kg') {
+    quantity *= 1000;
+    unit = 'g';
+  }
+
+  if (unit === 'l') {
+    quantity *= 1000;
+    unit = 'ml';
+  }
+
+  if (unit === 'dozen') {
+    quantity *= 12;
+    unit = 'pc';
+  }
+
+  if (!['g', 'ml', 'pc'].includes(unit)) {
+    return '—';
+  }
+
+  const unitPrice = price / quantity;
+
+  if (unitPrice < 0.000001) {
+    return `< AED 0.000001/${unit}`;
+  }
+
+  return `AED ${unitPrice.toLocaleString('en-AE', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 6
+  })}/${unit}`;
 }
 
 export function GroceryCard({

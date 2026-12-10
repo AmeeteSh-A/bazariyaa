@@ -5,7 +5,12 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { GroceryCard, GroceryGridCard, type PostgresGroceryProduct } from '@/components/GroceryCard';
 import { Modal } from '@/components/Modal';
 import { ChevronRight, ListIcon, PinIcon, UploadIcon, CheckIcon } from '@/components/Icons';
-import type { GroceryCategory } from '@/types';
+import GroceryNavigation from '@/components/GroceryNavigation';
+
+import type {
+  BrowseNode
+} from '@/lib/grocery/navigation';
+
 import { useCart } from '@/components/Cart';
 import { processSmartList, extractTextFromImage } from '../actions';
 import SearchBar from '@/components/SearchBar';
@@ -16,12 +21,24 @@ type Sort = 'relevance' | 'price' | 'unit';
 
 const SAMPLE_LIST = 'coconut 100g\napple 300g\nwatermelon 2kg\ncoriander 100g\n1 dozen eggs\nAmul butter 500g';
 export default function GrocerySearch({
-  categories,
+  navigation,
+  activeNavigation,
+  navigationError = '',
   searchResults,
   searchError = ''
 }: {
-  categories: GroceryCategory[];
-  searchResults?: { interpreted: any; sections: any[]; facets: any; total?: number; next_cursor?: number | null };
+  navigation: BrowseNode[];
+  activeNavigation: string;
+  navigationError?: string;
+
+  searchResults?: {
+    interpreted: any;
+    sections: any[];
+    facets: any;
+    total?: number;
+    next_cursor?: number | null;
+  };
+
   searchError?: string;
 }) {
   const params = useSearchParams();
@@ -29,8 +46,9 @@ export default function GrocerySearch({
 
   const { addToCart, setCartOpen } = useCart();
 
-  const activeCatId = params.get('category');
-  const activeCat = categories.find(c => c.id === activeCatId);
+  const activeNavLabel = navigation.find(
+  node => node.id === activeNavigation
+)?.label;
   const q = (params.get('q') ?? '').toLowerCase();
   const isExactSearch = params.get('exact') === '1';
   const [expandKey,setExpandKey] = useState((params.get('expand') ?? '').toLowerCase());
@@ -73,6 +91,29 @@ export default function GrocerySearch({
     });
     router.push(`/grocery?${p.toString()}`, { scroll: options?.scroll ?? true });
   };
+
+  const navigateCategory = (path: string) => {
+  setExpandKey('');
+
+  if (!path) {
+    router.push('/grocery', {
+      scroll: false
+    });
+
+    return;
+  }
+
+  const next = new URLSearchParams();
+
+  next.set('nav', path);
+
+  router.push(
+    `/grocery?${next.toString()}`,
+    {
+      scroll: false
+    }
+  );
+};
 
   const handleExpandProduct = (p: PostgresGroceryProduct) => {
     setExpandKey(prev=>prev===p.key.toLowerCase()?'':p.key.toLowerCase());
@@ -279,57 +320,27 @@ export default function GrocerySearch({
       </section>
 
       <div className="gs-layout">
-        <aside className="gs-side" aria-label="Grocery categories">
-          <div className="faint" style={{ fontSize: 12, fontWeight: 600, textTransform: 'uppercase', padding: '0 12px 10px' }}>Grocery</div>
-          <button type="button" className="gs-cat" aria-current={!activeCatId} onClick={()=>updateUrl({category:null,q:null,brand:null,form:null,type:null,retailer:null,unit:null,origin:null,variety:null,variant:null,size:null,min:null,max:null,organic:null,stock:null,expand:null,exact:null})}>All categories</button>
-          {categories.map(c => (
-            <button key={c.id} type="button" className="gs-cat" aria-current={c.id === activeCat?.id} onClick={() => updateUrl({ category: c.id, q: null, expand: null, brand:null,form:null,type:null,retailer:null,unit:null,origin:null,variety:null,variant:null,size:null,min:null,max:null,organic:null,stock:null,exact:null })}>
-              <span className="gs-cat__ic">{c.icon}</span>{c.name}<span className="gs-cat__n">{c.count}</span>
-            </button>
-          ))}
+        {navigationError ? (
+  <aside className="gs-side">
+    <p className="muted">
+      {navigationError}
+    </p>
 
-          {(forms.length > 0 || activeForm !== 'All') && (
-            <>
-              <div className="faint" style={{ fontSize: 12, fontWeight: 600, textTransform: 'uppercase', padding: '24px 12px 10px' }}>Form</div>
-              <button type="button" className="gs-cat" aria-current={activeForm === 'All'} onClick={() => { setActiveForm('All'); updateUrl({ form: 'All', expand:null }); }}>
-                <span className="gs-cat__ic">🍽️</span>All Forms
-              </button>
-              {activeForm!=='All'&&!forms.some((f:any)=>f.value===activeForm)&&<span className="muted">{activeForm} (0)</span>}
-              {forms.map((f: any) => (
-                <button key={f.value} type="button" className="gs-cat" aria-current={activeForm === f.value} onClick={() => { setActiveForm(f.value); updateUrl({ form: f.value, expand:null }); }}>
-                  <span className="gs-cat__ic">📦</span>{f.value} <span className="gs-cat__n">{f.count}</span>
-                </button>
-              ))}
-            </>
-          )}
-
-          {(types.length > 0 || activeType !== 'All') && (
-            <>
-              <div className="faint" style={{ fontSize: 12, fontWeight: 600, textTransform: 'uppercase', padding: '24px 12px 10px' }}>Types</div>
-              <button type="button" className="gs-cat" aria-current={activeType === 'All'} onClick={() => { setActiveType('All'); updateUrl({ type: 'All', expand:null }, { scroll: false }); gridTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>
-                <span className="gs-cat__ic">🔍</span>All Types
-              </button>
-              {types.map((t: any, idx: number) => (
-                <button
-                  key={`${t.value}-${idx}`}
-                  type="button"
-                  className="gs-cat"
-                  aria-current={activeType === t.value}
-                  onClick={() => {
-                    setActiveType(t.value);
-                    updateUrl({ type: t.value, expand:null }, { scroll: false });
-                    gridTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                  }}
-                >
-                  <span className="gs-cat__ic" style={{ background: t.image_url ? 'none' : 'var(--canvas)' }}>
-                    {'✨'}
-                  </span>
-                  {t.label || t.value} <span className="gs-cat__n">{t.count}</span>
-                </button>
-              ))}
-            </>
-          )}
-        </aside>
+    <button
+      type="button"
+      className="chip"
+      onClick={() => router.refresh()}
+    >
+      Retry
+    </button>
+  </aside>
+) : (
+  <GroceryNavigation
+    nodes={navigation}
+    activePath={activeNavigation}
+    onNavigate={navigateCategory}
+  />
+)}
 
         <div style={{ minWidth: 0 }}>
           <div style={{ position: 'relative', marginBottom: 20 }}>
@@ -348,7 +359,11 @@ export default function GrocerySearch({
           <div className="row" style={{ justifyContent: 'space-between', marginBottom: 18 }}>
             <div>
               <h2 className="h3" style={{ fontSize: 22 }}>
-                {searchResults?.interpreted?.query ? `Results for “${searchResults.interpreted.query}”` : activeCat?.name || 'All groceries'}
+                {searchResults?.interpreted?.query
+  ? `Results for “${searchResults.interpreted.query}”`
+  : activeNavLabel ||
+    params.get('category') ||
+    'All groceries'}
                 {activeType !== 'All' && <span style={{ color: 'var(--violet)' }}> · {types.find((t:any)=>t.value===activeType)?.label || activeType}</span>}
                 {activeBrand !== 'All' && <span className="faint"> · {activeBrand}</span>}
               </h2>
@@ -365,11 +380,13 @@ export default function GrocerySearch({
 
           <div className="row" style={{gap:8,flexWrap:'wrap',marginBottom:16}}>
             {([
-              ['retailer', 'Retailer'],
-              ['unit', 'Unit'],
-              ['variety', 'Variety'],
-              ['origin', 'Origin']
-            ] as const).map(([key, label]) => {
+  ['retailer', 'Retailer'],
+  ['form', 'Form'],
+  ['type', 'Product type'],
+  ['unit', 'Unit'],
+  ['variety', 'Variety'],
+  ['origin', 'Origin']
+] as const).map(([key, label]) => {
               const options=facets[key]||[];const selected=params.get(key)||'';
               if(!options.length&&!selected)return null;
               return <label key={key}>{label} <select className="chip" value={selected} onChange={e=>updateUrl({[key]:e.target.value||null,expand:null,...(key==='unit'?{size:null}:{})})}>

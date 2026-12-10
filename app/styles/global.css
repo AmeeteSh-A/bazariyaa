@@ -344,3 +344,52 @@ button { cursor: pointer; }
 .dropzone { width: 100%; margin-top: 18px; border: 2px dashed var(--border-hover); border-radius: 18px; background: var(--fill-soft); padding: 40px 20px; display: grid; justify-items: center; gap: 12px; }
 .dropzone:hover { border-color: var(--violet); background: #F2F0FE; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.gs-side {
+  position: sticky;
+  top: 92px;
+
+  max-height: calc(100dvh - 112px);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+
+  align-self: start;
+  align-content: start;
+
+  padding-right: 8px;
+  scrollbar-width: thin;
+}
+
+.gs-side::-webkit-scrollbar {
+  width: 5px;
+}
+
+.gs-side::-webkit-scrollbar-thumb {
+  background: #d4d4d4;
+  border-radius: 10px;
+}
+
+.gs-side .gs-nav-back {
+  margin-bottom: 8px;
+}
+
+.gs-side .gs-nav-path {
+  display: grid;
+  gap: 3px;
+  padding-bottom: 12px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--border, #ddd);
+}
+
+.gs-side .gs-nav-child {
+  justify-content: space-between;
+}
+
+@media (max-width: 860px) {
+  .gs-side {
+    display: grid;
+    position: static;
+    max-height: 280px;
+    overflow-y: auto;
+  }
+}
