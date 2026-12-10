@@ -6,6 +6,7 @@ import { GroceryCard, GroceryGridCard, type PostgresGroceryProduct } from '@/com
 import { Modal } from '@/components/Modal';
 import { ChevronRight, ListIcon, PinIcon, UploadIcon, CheckIcon } from '@/components/Icons';
 import GroceryNavigation from '@/components/GroceryNavigation';
+import GroceryRelatedProducts from '@/components/GroceryRelatedProducts';
 
 import type {
   BrowseNode
@@ -25,7 +26,8 @@ export default function GrocerySearch({
   activeNavigation,
   navigationError = '',
   searchResults,
-  searchError = ''
+  searchError = '',
+  relatedFamily = ''
 }: {
   navigation: BrowseNode[];
   activeNavigation: string;
@@ -40,6 +42,7 @@ export default function GrocerySearch({
   };
 
   searchError?: string;
+  relatedFamily?: string;
 }) {
   const params = useSearchParams();
   const router = useRouter();
@@ -501,6 +504,9 @@ export default function GrocerySearch({
               <button type="submit" className="chip">Go</button>
             </form>
           </nav>}
+          {!searchError && relatedFamily && currentPage === pageCount && (
+            <GroceryRelatedProducts source={relatedFamily}/>
+          )}
 
         </div>
       </div>

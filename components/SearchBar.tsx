@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { SearchIcon } from "./Icons";
 import { VendorImage } from "./VendorImage";
+import GroceryDiscoverySearchBar from "./GroceryDiscoverySearchBar";
 
 type SearchResultItem = {
   id: string;
@@ -26,7 +27,7 @@ type SearchApiResponse = {
   associated: SearchResultItem[];
 };
 
-export default function SearchBar({
+function LegacySearchBar({
   placeholder,
   initialValue = "",
   variant,
@@ -261,4 +262,13 @@ export default function SearchBar({
       )}
     </div>
   );
+}
+
+export default function SearchBar(props: Parameters<typeof LegacySearchBar>[0]) {
+  const pathname = usePathname();
+  const isGrocery = props.variant === "grocery" || props.scope === "grocery" ||
+    (props.variant !== "global" && props.scope !== "global" && Boolean(pathname?.startsWith("/grocery")));
+  return isGrocery
+    ? <GroceryDiscoverySearchBar placeholder={props.placeholder} initialValue={props.initialValue} size={props.size}/>
+    : <LegacySearchBar {...props}/>;
 }

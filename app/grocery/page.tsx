@@ -7,9 +7,8 @@ import { serverSupabase } from '@/lib/supabaseServer';
 
 import { searchGroceries } from '@/lib/grocery/search';
 
-import type {
-  GroceryFilters
-} from '@/lib/grocery/query';
+import { parseGroceryQuery, type GroceryFilters } from '@/lib/grocery/query';
+import { exactFamilyPath, isFamilyPath } from '@/lib/grocery/discovery';
 
 import {
   buildBrowseNodes,
@@ -124,23 +123,32 @@ export default async function Page({
   let searchError = '';
   let navigationError = '';
 
-  const [catalog, results] =
-    await Promise.allSettled([
+  const catalogPromise = supabase
+    ? Promise.resolve(supabase.rpc('grocery_browse_nodes'))
+    : Promise.reject(new Error('No database connection'));
+  let inferredFamily = '';
 
-      supabase
-        ? supabase.rpc('grocery_browse_nodes')
-        : Promise.reject(
-            new Error('No database connection')
-          ),
+  const primarySearch = async () => {
+    if (q && !exact && !filters.nav && !filters.type) {
+      try {
+        const result = await catalogPromise;
+        if (!result.error && Array.isArray(result.data)) {
+          inferredFamily = exactFamilyPath(result.data, q);
+        }
+      } catch { /* taxonomy unavailable: preserve ordinary search */ }
+    }
+    return searchGroceries(q, {
+      exact,
+      filters: inferredFamily ? { ...filters, nav: inferredFamily } : filters,
+      offset,
+      limit: 50,
+      autocomplete: get('prefix') === '1'
+    });
+  };
 
-      searchGroceries(q, {
-        exact,
-        filters,
-        offset,
-        limit: 50,
-        autocomplete: get('prefix') === '1'
-      })
-    ]);
+  const [catalog, results] = await Promise.allSettled([
+    catalogPromise, primarySearch()
+  ]);
 
   if (
     catalog.status === 'fulfilled' &&
@@ -206,10 +214,20 @@ export default async function Page({
     rows,
     navigation,
     q,
-    get('nav'),
+    get('nav') || inferredFamily,
     get('type'),
     searchResults
   );
+
+
+  const parsed = parseGroceryQuery(q);
+  const family = get('nav') || inferredFamily;
+  const hasConstraints = Object.keys(filters).some(k => !['nav','sort'].includes(k))
+    || Object.keys(parsed.filters).length > 0 || !!parsed.error;
+  const relatedFamily = !searchError && !exact && !hasConstraints
+    && isFamilyPath(rows, family)
+    && (!q || exactFamilyPath(rows, q) === family)
+    ? family : '';
 
   return (
     <Suspense
@@ -232,6 +250,7 @@ export default async function Page({
           navigationError={navigationError}
           searchResults={searchResults}
           searchError={searchError}
+          relatedFamily={relatedFamily}
         />
       </CartProvider>
     </Suspense>
