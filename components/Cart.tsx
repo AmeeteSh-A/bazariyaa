@@ -1,334 +1,295 @@
 'use client';
-
-import { createContext, useContext, useState, useMemo, useEffect, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useRef, type ReactNode } from 'react';
 import { inr } from '@/utils/format';
 import { VendorImage } from './VendorImage';
-import { optimizeBasket, CartOptimizationRequest } from '@/actions'; 
-
-export type CartItem = {
-  id: string; 
-  productKey: string;
-  sizeKey: string;
-  title: string;
-  variantLabel: string;
-  sizeLabel: string;
-  price: number;
-  storeName: string;
-  storeUrl: string; 
-  listingTitle: string; 
-  imageUrl: string;
-  qty: number;
+import { optimizeBasket, refreshBasket, basketAlternatives } from '@/actions';
+import { addItems, readBasket, subtotal, safeUrl, uuid, MAX_LINES, MAX_PACKS, type CartItem, type Plan } from '@/lib/grocery/basket';
+export type { CartItem } from '@/lib/grocery/basket';
+const STORAGE = 'bazariyaa_cart';
+const LISTS = 'bazariyaa_grocery_saved_lists_v1';
+type SavedList = {
+    name: string;
+    items: CartItem[];
 };
-
-interface CartContextType {
-  items: CartItem[];
-  addToCart: (item: Omit<CartItem, 'qty'> & { qty?: number }) => void;
-  removeFromCart: (id: string) => void;
-  updateQty: (id: string, delta: number) => void;
-  clearCart: () => void;
-  setItems: (items: CartItem[]) => void;
-  isCartOpen: boolean;
-  setCartOpen: (open: boolean) => void;
-  totalItems: number;
-}
-
+type CartContextType = {
+    items: CartItem[];
+    addToCart: (item: Omit<CartItem, 'qty'> & {
+        qty?: number;
+    }) => void;
+    addMany: (items: CartItem[]) => void;
+    removeFromCart: (id: string) => void;
+    updateQty: (id: string, delta: number) => void;
+    setQty: (id: string, qty: number) => void;
+    clearCart: () => void;
+    setItems: (items: CartItem[]) => void;
+    isCartOpen: boolean;
+    setCartOpen: (open: boolean) => void;
+    totalItems: number;
+    totalPrice: number;
+    wishes: string[];
+    toggleWish: (key: string) => void;
+    recent: string[];
+    rememberProduct: (key: string) => void;
+};
 const CartContext = createContext<CartContextType | null>(null);
-
-export function useCart() {
-  const ctx = useContext(CartContext);
-  if (!ctx) throw new Error('useCart must be used within CartProvider');
-  return ctx;
+export function useCart() { const ctx = useContext(CartContext); if (!ctx)
+    throw new Error('useCart must be used within CartProvider'); return ctx; }
+function parseStorage(value: string | null) { try {
+    return readBasket(JSON.parse(value || '[]'));
 }
-
-export function CartProvider({ children }: { children: ReactNode }) {
-  const [items, setItems] = useState<CartItem[]>([]);
-  const [isCartOpen, setCartOpen] = useState(false);
-
-  useEffect(() => {
-    const saved = localStorage.getItem('bazariyaa_cart');
-    if (saved) setItems(JSON.parse(saved));
-  }, []);
-
-  useEffect(() => {
-    localStorage.setItem('bazariyaa_cart', JSON.stringify(items));
-  }, [items]);
-
-  const addToCart = (newItem: Omit<CartItem, 'qty'> & { qty?: number }) => {
-    const qty = Number.isSafeInteger(newItem.qty) && Number(newItem.qty)>0 ? Number(newItem.qty) : 1;
-    setItems(prev => {
-      const existing = prev.find(i => i.id === newItem.id);
-      if (existing) {
-        return prev.map(i => i.id === newItem.id ? { ...i, ...newItem, qty: i.qty + qty } : i);
-      }
-      return [...prev, { ...newItem, qty }];
-    });
-  };
-
-  const updateQty = (id: string, delta: number) => {
-    setItems(prev => prev.map(i => {
-      if (i.id === id) return { ...i, qty: Math.max(1, i.qty + delta) };
-      return i;
-    }));
-  };
-
-  const removeFromCart = (id: string) => setItems(prev => prev.filter(i => i.id !== id));
-  
-  const clearCart = () => setItems([]);
-
-  const totalItems = items.reduce((acc, item) => acc + item.qty, 0);
-
-  return (
-    <CartContext.Provider value={{ items, addToCart, removeFromCart, updateQty, clearCart, setItems, isCartOpen, setCartOpen, totalItems }}>
-      {children}
-      <CartDrawer />
-    </CartContext.Provider>
-  );
+catch {
+    return [];
+} }
+export function CartProvider({ children }: {
+    children: ReactNode;
+}) {
+    const [items, setItems] = useState<CartItem[]>([]), [isCartOpen, setCartOpen] = useState(false), [ready, setReady] = useState(false), [notice, setNotice] = useState(''), [undo, setUndo] = useState<CartItem | null>(null), [wishes, setWishes] = useState<string[]>([]), [recent, setRecent] = useState<string[]>([]);
+    const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    useEffect(() => { try {
+        setItems(parseStorage(localStorage.getItem(STORAGE)));
+        const w = JSON.parse(localStorage.getItem('bazariyaa_grocery_wishes') || '[]');
+        if (Array.isArray(w))
+            setWishes(w.filter(x => typeof x === 'string').slice(0, 500));
+        const r = JSON.parse(localStorage.getItem('bazariyaa_grocery_recent') || '[]');
+        if (Array.isArray(r))
+            setRecent(r.filter(x => typeof x === 'string').slice(0, 12));
+    }
+    catch { } setReady(true); const sync = (e: StorageEvent) => { if (e.key === STORAGE)
+        setItems(parseStorage(e.newValue)); if (e.key === null)
+        setItems([]); }; window.addEventListener('storage', sync); return () => window.removeEventListener('storage', sync); }, []);
+    useEffect(() => { if (ready)
+        try {
+            localStorage.setItem(STORAGE, JSON.stringify(items));
+        }
+        catch {
+            setNotice('Basket storage unavailable. Keep this tab open.');
+        } }, [items, ready]);
+    useEffect(() => { if (ready)
+        try {
+            localStorage.setItem('bazariyaa_grocery_wishes', JSON.stringify(wishes));
+        }
+        catch { } }, [wishes, ready]);
+    useEffect(() => { if (ready)
+        try {
+            localStorage.setItem('bazariyaa_grocery_recent', JSON.stringify(recent));
+        }
+        catch { } }, [recent, ready]);
+    useEffect(() => () => { if (timer.current)
+        clearTimeout(timer.current); }, []);
+    function notify(text: string, removed: CartItem | null = null) { setNotice(text); setUndo(removed); if (timer.current)
+        clearTimeout(timer.current); timer.current = setTimeout(() => { setNotice(''); setUndo(null); }, 5000); }
+    function addMany(additions: CartItem[]) { if (!ready) {
+        notify('Basket is loading. Please try again.');
+        return;
+    } const next = addItems(items, additions); const expected = items.reduce((n, i) => n + i.qty, 0) + additions.reduce((n, i) => n + i.qty, 0); setItems(prev => addItems(prev, additions)); if (next !== items)
+        setRecent(prev => [...new Set([...additions.flatMap(i => i.groupKey ? [i.groupKey] : []), ...prev])].slice(0, 12)); notify(next.reduce((n, i) => n + i.qty, 0) < expected ? 'Basket limit reached (50 lines / 1,000 packs each).' : 'Added to basket'); }
+    const addToCart = (item: Omit<CartItem, 'qty'> & {
+        qty?: number;
+    }) => addMany([{ ...item, qty: item.qty ?? 1 }]);
+    function removeFromCart(id: string) { const removed = items.find(i => i.id === id); setItems(prev => prev.filter(i => i.id !== id)); if (removed)
+        notify('Removed from basket', removed); }
+    function setQty(id: string, qty: number) { if (!Number.isSafeInteger(qty))
+        return; if (qty <= 0) {
+        removeFromCart(id);
+        return;
+    } setItems(prev => prev.map(i => i.id === id ? { ...i, qty: Math.min(Math.max(i.qty, MAX_PACKS), qty) } : i)); }
+    function updateQty(id: string, delta: number) { const item = items.find(i => i.id === id); if (!item)
+        return; if (delta < 0 && item.qty <= 1) {
+        removeFromCart(id);
+        return;
+    } setItems(prev => prev.flatMap(i => i.id !== id ? [i] : i.qty + delta > 0 ? [{ ...i, qty: Math.min(Math.max(i.qty, MAX_PACKS), i.qty + delta) }] : [])); }
+    const clearCart = () => setItems([]);
+    const rememberProduct = (key: string) => { if (key)
+        setRecent(prev => [key, ...prev.filter(k => k !== key)].slice(0, 12)); };
+    const toggleWish = (key: string) => setWishes(prev => prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key].slice(-500));
+    return <CartContext.Provider value={{ items, addToCart, addMany, removeFromCart, updateQty, setQty, clearCart, setItems, isCartOpen, setCartOpen, totalItems: items.reduce((n, i) => n + i.qty, 0), totalPrice: subtotal(items), wishes, toggleWish, recent, rememberProduct }}>{children}<CartDrawer />{notice && <div role="status" style={{ position: 'fixed', bottom: 105, right: 24, zIndex: 10001, background: '#26232c', color: 'white', padding: '12px 16px', borderRadius: 10, maxWidth: 'calc(100vw - 48px)' }}>{notice} {undo && <button className="chip" onClick={() => { setItems(prev => addItems(prev, [undo])); setUndo(null); setNotice('Restored'); }}>Undo</button>}</div>}</CartContext.Provider>;
 }
-
+function compareHref(i: CartItem) { const p = new URLSearchParams(i.groupKey ? { type: i.groupKey, expand: i.groupKey, listing: i.id } : { q: i.title }); return '/grocery?' + p; }
 function CartDrawer() {
-  const { items, isCartOpen, setCartOpen, updateQty, removeFromCart, clearCart, setItems } = useCart();
-  
-  const [isClosing, setIsClosing] = useState(false);
-  const [renderOpen, setRenderOpen] = useState(false);
-  
-  const [itemToRemove, setItemToRemove] = useState<string | null>(null); 
-  const [isClearingCart, setIsClearingCart] = useState(false);
-
-  const [isOptimizing, setIsOptimizing] = useState(false);
-  const [optimizedOptions, setOptimizedOptions] = useState<any[] | null>(null);
-  
-  const [previewBasket, setPreviewBasket] = useState<CartItem[] | null>(null);
-
-  useEffect(() => {
-    if (isCartOpen) {
-      setRenderOpen(true);
-      setIsClosing(false);
-    } else if (renderOpen) {
-      setIsClosing(true);
-      const timer = setTimeout(() => {
-        setRenderOpen(false);
-        setIsClosing(false);
-        setOptimizedOptions(null); 
-        setPreviewBasket(null); 
-      }, 300); 
-      return () => clearTimeout(timer);
+    const { items, isCartOpen, setCartOpen, setQty, removeFromCart, clearCart, setItems } = useCart();
+    const [busy, setBusy] = useState(false), [error, setError] = useState(''), [changes, setChanges] = useState<{
+        id: string;
+        message: string;
+    }[]>([]), [plans, setPlans] = useState<Plan[]>([]), [selected, setSelected] = useState<Plan | null>(null), [flex, setFlex] = useState(false), [excess, setExcess] = useState(false), [fee, setFee] = useState(''), [budget, setBudget] = useState(''), [checked, setChecked] = useState<string[]>([]), [verified, setVerified] = useState(false), [shopping, setShopping] = useState(false), [saved, setSaved] = useState<SavedList[]>([]), [listName, setListName] = useState(''), [notice, setNotice] = useState(''), [alternatives, setAlternatives] = useState<{
+        originalId: string;
+        offers: CartItem[];
+    } | null>(null);
+    const revision = useRef(0), panel = useRef<HTMLDivElement>(null), lastFocus = useRef<HTMLElement | null>(null);
+    useEffect(() => { revision.current++; setBusy(false); setPlans([]); setSelected(null); setVerified(false); setShopping(false); setChecked([]); setAlternatives(null); }, [items]);
+    useEffect(() => { if (!isCartOpen) {
+        revision.current++;
+        setBusy(false);
+        setPlans([]);
+        setSelected(null);
+        setVerified(false);
+        setShopping(false);
+        setChecked([]);
+        setAlternatives(null);
+        return;
+    } try {
+        const raw = JSON.parse(localStorage.getItem(LISTS) || '[]');
+        if (Array.isArray(raw))
+            setSaved(raw.filter(x => x && typeof x.name === 'string').slice(0, 20).map(x => ({ name: x.name, items: readBasket(x.items) })));
     }
-  }, [isCartOpen, renderOpen]);
-
-  const handleMinus = (item: CartItem) => {
-    if (item.qty === 1) {
-      setItemToRemove(item.id); 
-    } else {
-      updateQty(item.id, -1);
+    catch { } lastFocus.current = document.activeElement as HTMLElement; const overflow = document.body.style.overflow; document.body.style.overflow = 'hidden'; panel.current?.focus(); const key = (e: KeyboardEvent) => { if (e.key === 'Escape') {
+        e.preventDefault();
+        setCartOpen(false);
+    } if (e.key === 'Tab') {
+        const els = Array.from(panel.current?.querySelectorAll<HTMLElement>('button:not(:disabled),a[href],input:not(:disabled),select,textarea,[tabindex="0"]') || []).filter(el => el.getClientRects().length > 0);
+        if (!els.length) {
+            e.preventDefault();
+            return;
+        }
+        if (e.shiftKey && (document.activeElement === els[0] || document.activeElement === panel.current)) {
+            e.preventDefault();
+            els.at(-1)?.focus();
+        }
+        else if (!e.shiftKey && document.activeElement === els.at(-1)) {
+            e.preventDefault();
+            els[0].focus();
+        }
+    } }; document.addEventListener('keydown', key); return () => { document.body.style.overflow = overflow; document.removeEventListener('keydown', key); lastFocus.current?.focus(); }; }, [isCartOpen, setCartOpen]);
+    function persistLists(next: SavedList[]) { setSaved(next); try {
+        localStorage.setItem(LISTS, JSON.stringify(next));
     }
-  };
-
-  const handleOptimize = async () => {
-    setIsOptimizing(true);
-    const req: CartOptimizationRequest[] = items.map(i => ({
-      key: i.productKey || i.title.toLowerCase(), 
-      brand: i.variantLabel.split(' ')[0], 
-      sizeKey: i.sizeKey || i.sizeLabel.replace(/\s+/g, ''),
-      qty: i.qty
-    }));
-    
-    const res = await optimizeBasket(req);
-    if (res.options) setOptimizedOptions(res.options);
-    setIsOptimizing(false);
-  };
-
-  const applyOptimizationPreview = (optItems: CartItem[]) => {
-    setPreviewBasket(optItems);
-  };
-  const displayItems = previewBasket || items;
-
-  const groupedCart = useMemo(() => {
-    const groups: Record<string, { items: CartItem[], total: number }> = {};
-    displayItems.forEach(item => {
-      if (!groups[item.storeName]) groups[item.storeName] = { items: [], total: 0 };
-      groups[item.storeName].items.push(item);
-      groups[item.storeName].total += item.price * item.qty;
-    });
-    return groups;
-  }, [displayItems]);
-
-  if (!renderOpen) return null;
-
-  return (
-    <>
-      <style>{`
-        @keyframes slideIn { from { transform: translateX(100%); } to { transform: translateX(0); } }
-        @keyframes slideOut { from { transform: translateX(0); } to { transform: translateX(100%); } }
-        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
-        @keyframes fadeOut { from { opacity: 1; } to { opacity: 0; } }
-      `}</style>
-      
-      <div 
-        style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.4)', zIndex: 9998, animation: isClosing ? 'fadeOut 0.3s forwards' : 'fadeIn 0.3s forwards' }} 
-        onClick={() => setCartOpen(false)} 
-      />
-      
-      <div style={{
-        position: 'fixed', top: 0, right: 0, bottom: 0, width: '100%', maxWidth: 400,
-        backgroundColor: '#fff', zIndex: 9999, display: 'flex', flexDirection: 'column',
-        boxShadow: '-4px 0 24px rgba(0,0,0,0.1)', overflow: 'hidden',
-        animation: isClosing ? 'slideOut 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards' : 'slideIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards'
-      }}>
-        <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--divider)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <h2 style={{ fontSize: 20, margin: 0, fontWeight: 700 }}>{previewBasket ? 'Previewing Basket' : 'Your Basket'}</h2>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-            {items.length > 0 && !optimizedOptions && !previewBasket && (
-              <button 
-                onClick={() => setIsClearingCart(true)} 
-                style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--red, #E22028)', fontSize: 16, display: 'flex', alignItems: 'center', padding: 4 }}
-                title="Clear Cart"
-              >
-                🗑
-              </button>
-            )}
-            <button onClick={() => setCartOpen(false)} style={{ background: 'none', border: 'none', fontSize: 24, cursor: 'pointer', padding: 0 }}>×</button>
-          </div>
-        </div>
-
-        <div style={{ flex: 1, overflowY: 'auto', padding: 24, position: 'relative' }}>
-          
-          {itemToRemove && (
-            <div style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(255,255,255,0.85)', zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <div style={{ padding: 24, background: '#fff', borderRadius: 12, boxShadow: '0 8px 32px rgba(0,0,0,0.1)', textAlign: 'center', maxWidth: 300, border: '1px solid var(--divider)' }}>
-                <h3 style={{ margin: '0 0 8px', fontSize: 16 }}>Remove item?</h3>
-                <p style={{ margin: '0 0 20px', fontSize: 13.5, color: 'var(--faint)' }}>Do you want to drop this item from your basket?</p>
-                <div style={{ display: 'flex', gap: 10 }}>
-                  <button onClick={() => setItemToRemove(null)} style={{ flex: 1, padding: '10px 0', border: '1px solid var(--divider)', borderRadius: 8, background: '#fff', cursor: 'pointer', fontWeight: 600 }}>Keep</button>
-                  <button onClick={() => { removeFromCart(itemToRemove); setItemToRemove(null); }} style={{ flex: 1, padding: '10px 0', border: 'none', borderRadius: 8, background: 'var(--red, #E22028)', color: '#fff', cursor: 'pointer', fontWeight: 600 }}>Remove</button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {isClearingCart && (
-            <div style={{ position: 'absolute', inset: 0, backgroundColor: 'rgba(255,255,255,0.85)', zIndex: 10000, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <div style={{ padding: 24, background: '#fff', borderRadius: 12, boxShadow: '0 8px 32px rgba(0,0,0,0.1)', textAlign: 'center', maxWidth: 300, border: '1px solid var(--divider)' }}>
-                <h3 style={{ margin: '0 0 8px', fontSize: 16 }}>Clear entire cart?</h3>
-                <p style={{ margin: '0 0 20px', fontSize: 13.5, color: 'var(--faint)' }}>This will remove all items from your basket.</p>
-                <div style={{ display: 'flex', gap: 10 }}>
-                  <button onClick={() => setIsClearingCart(false)} style={{ flex: 1, padding: '10px 0', border: '1px solid var(--divider)', borderRadius: 8, background: '#fff', cursor: 'pointer', fontWeight: 600 }}>Cancel</button>
-                  <button onClick={() => { clearCart(); setIsClearingCart(false); }} style={{ flex: 1, padding: '10px 0', border: 'none', borderRadius: 8, background: 'var(--red, #E22028)', color: '#fff', cursor: 'pointer', fontWeight: 600 }}>Clear All</button>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {displayItems.length === 0 ? (
-            <div style={{ textAlign: 'center', color: 'var(--faint)', marginTop: 40 }}>Your cart is empty.</div>
-          ) : (
-            <>
-              {!optimizedOptions && !previewBasket && (
-                <div style={{ marginBottom: 24, padding: 16, background: 'var(--violet-light, #F3F0FE)', borderRadius: 12, border: '1px solid var(--violet)' }}>
-                  <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--violet)', marginBottom: 8 }}>Save on delivery fees?</div>
-                  <div style={{ fontSize: 12, color: 'var(--faint)', marginBottom: 12 }}>We can bundle your items to find the absolute cheapest total.</div>
-                  <button 
-                    onClick={handleOptimize} 
-                    disabled={isOptimizing}
-                    className="btn btn--primary btn--block" 
-                    style={{ padding: '10px 0', borderRadius: 8 }}
-                  >
-                    {isOptimizing ? 'Calculating math...' : 'Optimize'}
-                  </button>
-                </div>
-              )}
-
-              {optimizedOptions && !previewBasket && (
-                <div style={{ marginBottom: 24 }}>
-                  <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 12 }}>Select a smart basket to preview:</div>
-                  <div style={{ display: 'grid', gap: 12 }}>
-                    {optimizedOptions.map((opt, idx) => (
-                      <div key={idx} style={{ padding: 16, border: '2px solid var(--violet)', borderRadius: 12, background: '#fff', cursor: 'pointer' }} onClick={() => applyOptimizationPreview(opt.items)}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 8 }}>
-                          
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                            {opt.stores.map((storeName: string) => (
-                              <div key={storeName} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                <div style={{ width: 20, height: 20, borderRadius: '50%', background: 'var(--canvas)', border: '1px solid var(--divider)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 10 }}>🏪</div>
-                                <span style={{ fontWeight: 700, color: 'var(--violet)', textTransform: 'capitalize', fontSize: 16 }}>{storeName}</span>
-                              </div>
-                            ))}
-                          </div>
-
-                          <div style={{ textAlign: 'right' }}>
-                            <div style={{ fontWeight: 800, fontSize: 16 }}>{inr(opt.price)}</div>
-                            <div style={{ fontSize: 11, color: 'var(--faint)', marginTop: 4 }}>Items: {inr(opt.itemTotal)} + Delivery: {inr(opt.deliveryFees)}</div>
-                          </div>
-                        </div>
-                        <div style={{ fontSize: 12, color: 'var(--faint)', marginTop: 4 }}>
-                          Found {opt.found} of {opt.totalRequested} items
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                  <button onClick={() => setOptimizedOptions(null)} style={{ marginTop: 12, background: 'none', border: 'none', color: 'var(--faint)', fontSize: 12, cursor: 'pointer', width: '100%' }}>Cancel optimization</button>
-                </div>
-              )}
-
-              {(!optimizedOptions || previewBasket) && Object.entries(groupedCart).map(([store, data]) => (
-                <div key={store} style={{ marginBottom: 32 }}>
-                  <div style={{ fontSize: 13, fontWeight: 700, textTransform: 'uppercase', color: 'var(--violet)', marginBottom: 12, display: 'flex', justifyContent: 'space-between' }}>
-                    <span>{store}</span>
-                    <span>{inr(data.total)}</span>
-                  </div>
-                  
-                  <div style={{ display: 'grid', gap: 16 }}>
-                    {data.items.map(item => (
-                      <div key={item.id} style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-                        <VendorImage src={item.imageUrl} alt={item.title} style={{ width: 48, height: 48, objectFit: 'contain', borderRadius: 8, border: '1px solid var(--divider)' }} />
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontSize: 13.5, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.title}</div>
-                          <div style={{ fontSize: 12, color: 'var(--faint)' }}>{item.variantLabel} · {item.sizeLabel}</div>
-                          <div style={{ fontSize: 13.5, fontWeight: 600, marginTop: 4 }}>{inr(item.price)}</div>
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', border: '1px solid var(--divider)', borderRadius: 8, overflow: 'hidden' }}>
-                          <button onClick={() => handleMinus(item)} style={{ padding: '4px 10px', background: 'none', border: 'none', cursor: 'pointer' }} disabled={!!previewBasket}>-</button>
-                          <span style={{ fontSize: 13, width: 20, textAlign: 'center', fontWeight: 600 }}>{item.qty}</span>
-                          <button onClick={() => updateQty(item.id, 1)} style={{ padding: '4px 10px', background: 'none', border: 'none', cursor: 'pointer' }} disabled={!!previewBasket}>+</button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-
-                  {!previewBasket && (
-                    <a 
-                      href={data.items[0]?.storeUrl} 
-                      target="_blank" 
-                      rel="noreferrer"
-                      className="btn btn--primary btn--block" 
-                      style={{ marginTop: 16, borderRadius: 8, padding: '10px 0', textDecoration: 'none' }}
-                    >
-                      Checkout at {store} ({inr(data.total)})
-                    </a>
-                  )}
-                </div>
-              ))}
-            </>
-          )}
-        </div>
-        
-        {previewBasket && (
-          <div style={{ padding: 16, borderTop: '1px solid var(--divider)', background: '#fff', display: 'flex', gap: 12 }}>
-            <button 
-              onClick={() => { setPreviewBasket(null); setOptimizedOptions(null); }} 
-              style={{ flex: 1, padding: '12px 0', borderRadius: 12, background: 'var(--canvas)', border: '1px solid var(--divider)', fontWeight: 600, cursor: 'pointer' }}
-            >
-              Discard
-            </button>
-            <button 
-              onClick={() => { setItems(previewBasket); setPreviewBasket(null); setOptimizedOptions(null); }} 
-              style={{ flex: 1, padding: '12px 0', borderRadius: 12, background: 'var(--violet)', color: '#fff', border: 'none', fontWeight: 600, cursor: 'pointer' }}
-            >
-              Keep Basket
-            </button>
-          </div>
-        )}
-
-      </div>
-    </>
-  );
+    catch {
+        setNotice('Could not save to this browser.');
+    } }
+    async function verify() { const token = ++revision.current; setBusy(true); setError(''); setChanges([]); try {
+        const result = await refreshBasket(items);
+        if (token !== revision.current)
+            return;
+        if ('error' in result && result.error) {
+            setError(result.error);
+            return;
+        }
+        if (result.items) {
+            setItems(result.items);
+            setChanges(result.changes || []);
+            setNotice('Prices checked against the current catalog. Review changes before shopping.');
+        }
+    }
+    catch {
+        if (token === revision.current)
+            setError('Price check failed. Your basket is unchanged.');
+    }
+    finally {
+        if (token === revision.current)
+            setBusy(false);
+    } }
+    async function optimize() { const estimate = fee.trim() === '' ? null : Number(fee); if (estimate !== null && (!Number.isFinite(estimate) || estimate < 0 || estimate > 1000)) {
+        setError('Enter a delivery estimate between AED 0 and 1,000.');
+        return;
+    } const token = ++revision.current; setBusy(true); setError(''); setPlans([]); setSelected(null); setShopping(false); try {
+        const result = await optimizeBasket(items, { flexiblePacks: flex, allowExcess: flex && excess, deliveryEstimate: estimate });
+        if (token !== revision.current)
+            return;
+        if ('error' in result && result.error) {
+            setError(result.error);
+            return;
+        }
+        if (!result.options?.length) {
+            setError('No verified compatible offers. Review your original items.');
+            return;
+        }
+        setPlans(result.options);
+    }
+    catch {
+        if (token === revision.current)
+            setError('Optimization failed. Your basket is unchanged.');
+    }
+    finally {
+        if (token === revision.current)
+            setBusy(false);
+    } }
+    async function compareItem(item: CartItem) { const token = ++revision.current; setBusy(true); setError(''); setAlternatives(null); try {
+        const res = await basketAlternatives(item);
+        if (token !== revision.current)
+            return;
+        if (res.error) {
+            setError(res.error);
+            return;
+        }
+        setAlternatives({ originalId: item.id, offers: res.offers || [] });
+    }
+    catch {
+        if (token === revision.current)
+            setError('Could not compare alternatives. Your item is unchanged.');
+    }
+    finally {
+        if (token === revision.current)
+            setBusy(false);
+    } }
+    function replaceItem(originalId: string, offer: CartItem) { const remaining = items.filter(i => i.id !== originalId); const next = addItems(remaining, [offer]); if (next.reduce((n, i) => n + i.qty, 0) !== remaining.reduce((n, i) => n + i.qty, 0) + offer.qty) {
+        setError('Basket quantity limit reached. Nothing was changed.');
+        return;
+    } setItems(next); setAlternatives(null); setNotice('Selected offer replaced, preserving requested total quantity.'); }
+    // Revalidate the exact plan/original offers immediately before showing shopping links.
+    async function startShopping() { const display = selected ? selected.items : items; const combined = addItems([], display); if (combined.length !== new Set(display.map(x => x.id)).size || combined.reduce((n, i) => n + i.qty, 0) !== display.reduce((n, i) => n + i.qty, 0)) {
+        setError('Shopping quantities exceed basket limits. Split the list.');
+        return;
+    } const token = ++revision.current; setBusy(true); setError(''); try {
+        const r = await refreshBasket(combined);
+        if (token !== revision.current)
+            return;
+        if ('error' in r && r.error) {
+            setError(r.error);
+            return;
+        }
+        if (!r.items)
+            return;
+        setChanges(r.changes || []);
+        if ((r.changes || []).length || r.items.some(i => i.inStock !== true || !safeUrl(i.storeUrl))) {
+            setError('Offers changed or are unavailable. Recheck the basket or rerun optimization before shopping.');
+            return;
+        }
+        setVerified(true);
+        setShopping(true);
+        setChecked([]);
+    }
+    catch {
+        if (token === revision.current)
+            setError('Could not verify offers. Please retry.');
+    }
+    finally {
+        if (token === revision.current)
+            setBusy(false);
+    } }
+    if (!isCartOpen)
+        return null;
+    const display = selected ? (shopping ? addItems([], selected.items) : selected.items) : items;
+    const grouped = new Map<string, CartItem[]>();
+    for (const i of display) {
+        const group = grouped.get(i.storeName) || [];
+        group.push(i);
+        grouped.set(i.storeName, group);
+    }
+    const sum = subtotal(display), budgetN = budget.trim() ? Number(budget) : null;
+    const copy = async (rows: CartItem[]) => { try {
+        await navigator.clipboard.writeText(rows.map(i => `${i.qty} × ${i.listingTitle || i.title} (${i.sizeLabel}) — ${i.storeName} — ${inr(i.price * i.qty)}${safeUrl(i.storeUrl) ? '\n' + i.storeUrl : ''}`).join('\n') + '\nEstimated product subtotal: ' + inr(subtotal(rows)) + ' (delivery excluded)');
+        setNotice('Shopping list copied.');
+    }
+    catch {
+        setNotice('Clipboard unavailable in this browser.');
+    } };
+    const invalidate = () => { revision.current++; setBusy(false); setSelected(null); setPlans([]); setShopping(false); setVerified(false); setAlternatives(null); };
+    return <><div onClick={() => setCartOpen(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.4)', zIndex: 9998 }}/><div ref={panel} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Grocery basket" style={{ position: 'fixed', top: 0, right: 0, bottom: 0, width: '100%', maxWidth: 460, background: '#fff', zIndex: 9999, display: 'flex', flexDirection: 'column', boxShadow: '-4px 0 24px #0002' }}>
+ <header style={{ padding: '16px 20px', borderBottom: '1px solid var(--divider)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><h2 className="h3">{selected ? 'Shopping plan' : 'Your basket'}</h2><button className="icon-btn" aria-label="Close basket" onClick={() => setCartOpen(false)}>×</button></header>
+ <div style={{ flex: 1, overflowY: 'auto', padding: 16, display: 'grid', alignContent: 'start', gap: 14 }}>
+ {(items.length > MAX_LINES || items.some(i => i.qty > MAX_PACKS)) && <p role="alert">Your saved basket exceeds the current limits. Reduce it to 50 lines and 1,000 packs per line before checking prices or optimizing. Existing items have been preserved.</p>}{error && <p role="alert" style={{ color: 'var(--red)' }}>{error}</p>}{notice && <p role="status" className="muted">{notice}</p>}
+ {changes.length > 0 && <div className="card" style={{ padding: 12 }}><b>Catalog changes</b>{changes.map((c, i) => <p key={i} className="muted" style={{ fontSize: 12 }}>{items.find(x => x.id === c.id)?.listingTitle || c.id}: {c.message}</p>)}</div>}
+ {selected && <><button className="chip" onClick={() => { revision.current++; setBusy(false); setSelected(null); setShopping(false); setVerified(false); }}>← Original basket (unchanged)</button><p>{selected.label} · {selected.lines.length}/{selected.lines.length + selected.missing.length} requirements</p>{selected.missing.length > 0 && <div role="status" style={{ color: 'var(--red)' }}><b>Unfulfilled — still in your original basket</b>{selected.missing.map(m => <p key={m.id}>{m.title}</p>)}</div>}{selected.lines.filter(l => l.supplied > l.requested + 1e-7).map(l => <p key={l.requirementId}>Extra quantity: {l.title} — {l.supplied - l.requested} {l.unit}</p>)}</>}
+ {!display.length && <p className="muted">Your basket is empty. Add groceries or load a saved list.</p>}
+ {Array.from(grouped).map(([store, rows]) => <section key={store} className="card" style={{ padding: 12, display: 'grid', gap: 12 }}><div className="row" style={{ justifyContent: 'space-between' }}><b>{store}</b><b>{inr(subtotal(rows))}</b></div>{rows.map((item, index) => <div key={item.id + ':' + index} style={{ display: 'flex', gap: 10, alignItems: 'start', borderTop: '1px solid var(--divider)', paddingTop: 10 }}><VendorImage src={item.imageUrl} alt={item.listingTitle} style={{ width: 48, height: 48, objectFit: 'contain' }}/><div style={{ flex: 1, minWidth: 0 }}><a href={compareHref(item)} onClick={() => setCartOpen(false)}><b style={{ fontSize: 13 }}>{item.listingTitle || item.title}</b></a><p className="muted" style={{ fontSize: 12 }}>{item.sizeLabel} · {inr(item.price)} / pack</p>{item.inStock !== true && <p style={{ color: 'var(--red)', fontSize: 12 }}>Stock unconfirmed / needs review</p>}{!uuid(item.id) && <p className="muted" style={{ fontSize: 12 }}>Older saved item — re-add from search to verify.</p>}{!selected && !shopping ? <div className="row" style={{ gap: 6 }}><button className="chip" onClick={() => setQty(item.id, item.qty - 1)} aria-label="Decrease quantity">−</button><input key={item.id + ':' + item.qty} aria-label="Packs" type="number" min={1} max={Math.max(item.qty, MAX_PACKS)} defaultValue={item.qty} onBlur={e => { const n = Number(e.currentTarget.value); if (Number.isInteger(n) && n > 0)
+        setQty(item.id, n);
+    else
+        e.currentTarget.value = String(item.qty); }} style={{ width: 55 }}/><button className="chip" onClick={() => setQty(item.id, item.qty + 1)} aria-label="Increase quantity">+</button><button className="chip" onClick={() => removeFromCart(item.id)}>Remove</button><button className="chip" disabled={busy} onClick={() => compareItem(item)}>Change offer</button></div> : <span>{item.qty} × pack</span>}{!selected && alternatives?.originalId === item.id && <div style={{ display: 'grid', gap: 6, marginTop: 6 }}><b style={{ fontSize: 12 }}>Compatible exact-quantity offers</b>{!alternatives.offers.length && <p className="muted" style={{ fontSize: 12 }}>No verified alternatives. Keep this item or compare manually.</p>}{alternatives.offers.map(o => <button key={o.id} className="chip" style={{ whiteSpace: 'normal', textAlign: 'left' }} onClick={() => replaceItem(item.id, o)}>{o.storeName} · {o.qty} × {o.sizeLabel} · {inr(o.qty * o.price)}</button>)}<button className="chip" onClick={() => setAlternatives(null)}>Keep original</button></div>}{shopping && verified && safeUrl(item.storeUrl) && <div><a href={item.storeUrl} target="_blank" rel="noopener noreferrer" className="chip">Open retailer listing ↗</a><label style={{ display: 'block', fontSize: 12 }}><input type="checkbox" checked={checked.includes(item.id)} onChange={e => setChecked(prev => e.target.checked ? [...prev, item.id] : prev.filter(id => id !== item.id))}/> Added at retailer</label></div>}</div><b style={{ fontSize: 13 }}>{inr(item.price * item.qty)}</b></div>)}{shopping && <button className="chip" onClick={() => copy(rows)}>Copy {store} list</button>}</section>)}
+ {shopping && <p className="muted">Shopping checklist only. Add each item on the retailer website and verify final prices, stock and delivery. No order has been placed.</p>}
+ {!selected && items.length > 0 && <section className="card" style={{ padding: 12, display: 'grid', gap: 9 }}><b>Optimize basket</b><p className="muted" style={{ fontSize: 12 }}>Same verified product identity and attributes only. No automatic brand substitutions.</p><label><input type="checkbox" checked={flex} onChange={e => { setFlex(e.target.checked); invalidate(); }}/> Allow different pack sizes</label>{flex && <label><input type="checkbox" checked={excess} onChange={e => { setExcess(e.target.checked); invalidate(); }}/> Allow extra quantity</label>}<label>Estimated delivery per retailer (AED, optional)<input type="number" min={0} max={1000} step="0.01" value={fee} onChange={e => { setFee(e.target.value); invalidate(); }} placeholder="Unknown" style={{ width: '100%' }}/></label><button className="btn btn--primary" disabled={busy} onClick={optimize}>{busy ? 'Checking catalog…' : 'Compare basket options'}</button>{plans.map(p => <button key={p.id} className="chip" disabled={busy} style={{ display: 'block', textAlign: 'left', whiteSpace: 'normal' }} onClick={() => { setSelected(p); setVerified(false); setShopping(false); setChanges([]); }}><b>{p.label}</b><br />{p.lines.length}/{p.lines.length + p.missing.length} fulfilled · {p.stores.length} retailers · {inr(p.subtotal)} products{p.total !== null ? ` · ${inr(p.total)} estimated total` : ' + delivery'}{!p.exhaustive ? ' · limited combinations' : ''}</button>)}<button className="chip" onClick={verify} disabled={busy}>Refresh prices and stock</button></section>}
+ {!selected && <section className="card" style={{ padding: 12, display: 'grid', gap: 8 }}><b>Saved baskets / buy again</b><div className="row"><input aria-label="List name" placeholder="Weekly groceries" value={listName} maxLength={60} onChange={e => setListName(e.target.value)} style={{ minWidth: 0, flex: 1 }}/><button className="chip" disabled={!items.length || !listName.trim()} onClick={() => { persistLists([{ name: listName.trim(), items }, ...saved.filter(l => l.name !== listName.trim())].slice(0, 20)); setListName(''); }}>Save</button></div>{saved.map(l => <div key={l.name} className="row"><span style={{ flex: 1 }}>{l.name} ({l.items.length})</span><button className="chip" onClick={() => { if (!items.length || window.confirm('Replace your current basket with this saved list?')) {
+        setItems(l.items);
+        setNotice('Saved basket loaded. Refresh prices before buying.');
+    } }}>Load</button><button className="chip" onClick={() => persistLists(saved.filter(x => x.name !== l.name))} aria-label={'Delete ' + l.name}>×</button></div>)}</section>}
+ </div><footer style={{ padding: 16, borderTop: '1px solid var(--divider)', display: 'grid', gap: 8 }}><label style={{ fontSize: 12 }}>Product budget (AED) <input type="number" min={0} value={budget} onChange={e => setBudget(e.target.value)} placeholder="Optional" style={{ width: 85 }}/></label>{budgetN !== null && Number.isFinite(budgetN) && budgetN >= 0 && <p style={{ fontSize: 12, color: sum > budgetN ? 'var(--red)' : 'inherit' }}>{sum > budgetN ? `${inr(sum - budgetN)} over budget` : `${inr(budgetN - sum)} remaining`} (products only)</p>}<div className="row" style={{ justifyContent: 'space-between' }}><span>{display.reduce((n, i) => n + i.qty, 0)} packs · {grouped.size} retailers</span><b>{inr(sum)}</b></div><p className="muted" style={{ fontSize: 12 }}>{selected?.total != null ? `Estimated total ${inr(selected.total)} including your delivery estimate.` : 'Delivery and final retailer charges not included.'}</p><div className="row" style={{ gap: 6 }}><button className="btn btn--primary" disabled={busy || !display.length} onClick={startShopping}>{shopping ? 'Recheck shopping links' : 'Prepare shopping checklist'}</button><button className="chip" disabled={!display.length} onClick={() => copy(display)}>Copy</button>{!selected && <button className="chip" disabled={!items.length} onClick={() => { if (window.confirm('Clear this basket?'))
+        clearCart(); }}>Clear</button>}</div></footer></div></>;
 }

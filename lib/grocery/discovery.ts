@@ -58,7 +58,7 @@ function retailerLabel(raw:string) {
 }
 export function productSuggestion(p:DiscoveryProduct):Suggestion {
   return {id:`product:${p.group_key}`,label:titleCase(p.title),kind:'product',fill:titleCase(p.title),
-    href:groceryHref({nav:p.path,type:p.group_key,expand:p.group_key}),image:p.image_url,
+    href:groceryHref({nav:p.path,type:p.group_key,expand:p.group_key,listing:p.listing_id}),image:p.image_url,
     meta:`AED ${Number(p.price).toLocaleString('en-AE',{maximumFractionDigits:2})} · ${packLabel(Number(p.qty),p.unit)} · ${retailerLabel(p.retailer)}`};
 }
 function keyword(label:string,params:Record<string,string>,fill=label):Suggestion {

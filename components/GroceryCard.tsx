@@ -3,11 +3,12 @@
 import { useState, useEffect } from 'react';
 import { inr, formatNormalizedUnit } from '@/utils/format';
 import { HeartIcon } from './Icons';
-import { useCart } from './Cart';
+import { useCart, type CartItem } from './Cart';
+import { safeUrl, uuid, priceFils } from '@/lib/grocery/basket';
 import { VendorImage } from './VendorImage';
 import { defaultSelection, sortedPackSizes, sortedOffers, matchesPreferred, type PreferredQuantity } from '@/lib/grocery/selection';
 
-export type GroceryStore = { id?: string; preferred_pack?: boolean; name: string; listing_title: string; price: number; inStock: boolean | null; url: string; image_url: string | null; };
+export type GroceryStore = { id?: string; product_id?:string; concept_id?:string; last_seen_at?:string|null; origin?:string|null; variety?:string|null; is_organic?:boolean|null; preferred_pack?: boolean; name: string; listing_title: string; price: number; inStock: boolean | null; url: string; image_url: string | null; };
 export type GrocerySize = { sizeKey: string; size_value: number; size_unit: string; from_unit_price: number | null; stores: GroceryStore[]; };
 export type GroceryVariant = { is_organic?: boolean | null; legacy_key?: string; origin?: string|null; variety?: string|null; brand: string; variant: string; form: string; variant_label: string; sizes: GrocerySize[]; };
 export type PostgresGroceryProduct = {
@@ -90,7 +91,8 @@ export function GroceryCard({
   preferredQuantity,
   packPattern,
   expanded,
-  onExpand
+  onExpand,
+  selectedListing
 }: {
   p: PostgresGroceryProduct;
   preferredBrand?: string | null;
@@ -100,17 +102,18 @@ export function GroceryCard({
   packPattern?: string|null;
   expanded?: boolean;
   onExpand?: (p: PostgresGroceryProduct) => void;
+  selectedListing?:string;
 }) {
-  const { addToCart } = useCart();
-  const [wished, setWished] = useState(false);
+  const { wishes, toggleWish } = useCart();
   const initial=defaultSelection(p.variants,preferredBrand,sort,unit,preferredQuantity,packPattern);
   const [selection,setSelection]=useState(initial);
   const {variant:variantIdx,size:sizeIdx,store:selectedStoreIndex}=selection;
   const [hoveredStoreIndex, setHoveredStoreIndex] = useState<number | null>(null);
   useEffect(() => {
+    if(selectedListing){for(let vi=0;vi<p.variants.length;vi++){const sizes=sortedPackSizes(p.variants[vi].sizes);for(let si=0;si<sizes.length;si++){const st=sortedOffers(sizes[si].stores).findIndex(o=>o.id===selectedListing);if(st>=0){setSelection({variant:vi,size:si,store:st,preferred:false});setHoveredStoreIndex(null);return;}}}}
     setSelection(defaultSelection(p.variants,preferredBrand,sort,unit,preferredQuantity,packPattern));
     setHoveredStoreIndex(null);
-  }, [p.key, preferredBrand, p.variants, sort, unit, preferredQuantity?.value, preferredQuantity?.unit, packPattern]);
+  }, [p.key, preferredBrand, p.variants, sort, unit, preferredQuantity?.value, preferredQuantity?.unit, packPattern, selectedListing]);
   const currentVariant = p.variants[variantIdx] || p.variants[0];
   const sortedSizes = sortedPackSizes(currentVariant?.sizes || []);
   const currentSize = sortedSizes[sizeIdx] || sortedSizes[0];
@@ -141,22 +144,9 @@ export function GroceryCard({
       : [0, 1, 2]
     : p.variants.map((_, i) => i);
 
-  const handleAddToCart = () => {
-    if (activeStore.inStock !== true) return;
-    addToCart({
-      id: activeStore.id || `${p.key}-${displayVariant(currentVariant)}-${currentSize.sizeKey}-${activeStore.name}-${activeStore.price}`,
-      productKey: currentVariant.legacy_key || p.legacy_key || p.key,
-      sizeKey: currentSize.sizeKey,
-      title: p.title,
-      variantLabel: currentVariant.variant_label,
-      sizeLabel: formatNormalizedUnit(currentSize.size_value, currentSize.size_unit),
-      price: activeStore.price,
-      storeName: activeStore.name,
-      storeUrl: activeStore.url,
-      listingTitle: activeStore.listing_title,
-      imageUrl: displayImage
-    });
-  };
+  const wished = wishes.includes(p.key);
+  const setWished = () => toggleWish(p.key);
+  const basketItem = makeBasketItem(activeStore,p.key,p.title,currentVariant,currentSize);
 
   return (
     <article
@@ -169,7 +159,7 @@ export function GroceryCard({
       <div className="gcard__product" style={{ alignItems: isDense ? 'flex-start' : 'center' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flexShrink: 0, alignItems: 'stretch' }}>
           <a
-            href={activeStore.url || '#'}
+            href={safeUrl(activeStore.url)||undefined}
             target="_blank"
             rel="noreferrer"
             style={{
@@ -198,7 +188,7 @@ export function GroceryCard({
           </a>
           <div className="gcard__img" style={{ width: '100%' }}>
             <VendorImage src={displayImage} alt={activeStore.listing_title || p.title}/>
-            <button type="button" className={'icon-btn gcard__heart' + (wished ? ' icon-btn--on' : '')} onClick={() => setWished(w => !w)}>
+            <button type="button" className={'icon-btn gcard__heart' + (wished ? ' icon-btn--on' : '')} aria-label={wished?"Remove from wishlist":"Save to wishlist"} aria-pressed={wished} onClick={setWished}>
               <HeartIcon size={16} filled={wished} />
             </button>
           </div>
@@ -341,9 +331,12 @@ export function GroceryCard({
             const isHovered = hoveredStoreIndex === i;
             return (
               <div
-                key={s.url + i}
+                key={s.id||s.url+i}
                 className={`store ${isSelected ? 'store--selected' : ''}`}
+                role="button" tabIndex={0} aria-pressed={isSelected} aria-label={`${s.name}, ${inr(s.price)}, ${formatUnitPrice(s.price, currentSize)}`}
                 onClick={() => setSelectedStoreIndex(i)}
+                onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setSelectedStoreIndex(i);}}}
+                onFocus={()=>setHoveredStoreIndex(i)} onBlur={()=>setHoveredStoreIndex(null)}
                 onMouseEnter={() => setHoveredStoreIndex(i)}
                 onMouseLeave={() => setHoveredStoreIndex(null)}
                 style={{
@@ -472,24 +465,12 @@ export function GroceryCard({
         </div>
       </div>
 
-      <div style={{ display: 'flex', gap: 8, marginTop: isDense ? 10 : 12, width: '100%' }}>
-        <button
-          onClick={handleAddToCart}
-          disabled={activeStore.inStock !== true}
-          className="btn btn--secondary"
-          style={{ flex: 1, padding: '10px 0', fontSize: 13, fontWeight: 600, background: '#F3F0FE', color: 'var(--violet)', borderRadius: 10 }}
-        >
-          Add to Cart
-        </button>
-        <a
-          href={activeStore.url || '#'}
-          target="_blank"
-          rel="noreferrer"
-          className="btn btn--primary"
-          style={{ flex: 1, padding: '10px 0', fontSize: 13, fontWeight: 600, textDecoration: 'none', borderRadius: 10 }}
-        >
-          Buy Now
-        </a>
+      <div style={{display:'grid',gap:6,minWidth:0,width:'100%'}}>
+        <OfferFreshness store={activeStore}/>
+        <OfferSavings store={activeStore} stores={dynamicStores}/>
+        <div style={{ display: 'flex', gap: 8, flexWrap:'wrap', marginTop: isDense ? 10 : 12, width: '100%' }}>
+          <BasketControl item={basketItem}/><BuyLink store={activeStore}/>
+        </div>
       </div>
     </article>
   );
@@ -499,16 +480,19 @@ export function GroceryGridCard({
   productKey,
   title,
   variant,
-  size
+  size,
+  groupKey,
+  selectedListing
 }: {
   productKey: string;
+  groupKey?:string;
+  selectedListing?:string;
   title: string;
   fallbackImage: string | null;
   variant: GroceryVariant;
   size: GrocerySize;
 }) {
-  const { addToCart } = useCart();
-  const [wished, setWished] = useState(false);
+  const { wishes,toggleWish } = useCart();
   const [selectedStoreIndex, setSelectedStoreIndex] = useState(0);
   const [hoveredStoreIndex, setHoveredStoreIndex] = useState<number | null>(null);
   const [showAllStores, setShowAllStores] = useState(false);
@@ -516,10 +500,11 @@ export function GroceryGridCard({
   const dynamicStores = [...(size.stores || [])].sort((a, b) => Number(b.inStock === true) - Number(a.inStock === true) || a.price - b.price);
 
   useEffect(() => {
-    setSelectedStoreIndex(0);
+    const selected=selectedListing?dynamicStores.findIndex(o=>o.id===selectedListing):-1;
+    setSelectedStoreIndex(selected>=0?selected:0);
     setHoveredStoreIndex(null);
-    setShowAllStores(false);
-  }, [productKey, variant.brand, variant.form, size.sizeKey]);
+    setShowAllStores(selected>=4);
+  }, [productKey, variant.brand, variant.form, size.sizeKey, selectedListing]);
 
   if (dynamicStores.length === 0) return null;
 
@@ -531,28 +516,16 @@ export function GroceryGridCard({
   const hiddenStoreCount = storeCount > 4 && !showAllStores ? storeCount - 4 : 0;
   const visibleStores = showAllStores ? dynamicStores : dynamicStores.slice(0, 4);
 
-  const handleAddToCart = () => {
-    if (activeStore.inStock !== true) return;
-    addToCart({
-      id: activeStore.id || `${productKey}-${displayVariant(variant)}-${size.sizeKey}-${activeStore.name}-${activeStore.price}`,
-      productKey,
-      sizeKey: size.sizeKey,
-      title,
-      variantLabel: variant.variant_label,
-      sizeLabel: formatNormalizedUnit(size.size_value, size.size_unit),
-      price: activeStore.price,
-      storeName: activeStore.name,
-      storeUrl: activeStore.url,
-      listingTitle: activeStore.listing_title,
-      imageUrl: displayImage
-    });
-  };
+  const wishKey=groupKey||productKey;
+  const wished=wishes.includes(wishKey);
+  const setWished=()=>toggleWish(wishKey);
+  const basketItem=makeBasketItem(activeStore,wishKey,title,variant,size);
 
   return (
     <article className="card card--hover ggrid-card">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
         <a
-          href={activeStore.url || '#'}
+          href={safeUrl(activeStore.url)||undefined}
           target="_blank"
           rel="noreferrer"
           style={{
@@ -581,7 +554,7 @@ export function GroceryGridCard({
 
         <div className="ggrid-card__img">
           <VendorImage src={displayImage} alt={`${displayVariant(variant)} ${title}`}/>
-          <button type="button" className={'icon-btn gcard__heart' + (wished ? ' icon-btn--on' : '')} onClick={() => setWished(w => !w)}>
+          <button type="button" className={'icon-btn gcard__heart' + (wished ? ' icon-btn--on' : '')} aria-label={wished?"Remove from wishlist":"Save to wishlist"} aria-pressed={wished} onClick={setWished}>
             <HeartIcon size={15} filled={wished} />
           </button>
         </div>
@@ -650,9 +623,12 @@ export function GroceryGridCard({
             const isHovered = hoveredStoreIndex === i;
             return (
               <div
-                key={s.url + i}
+                key={s.id||s.url+i}
                 className={`store ${isSelected ? 'store--selected' : ''}`}
+                role="button" tabIndex={0} aria-pressed={isSelected} aria-label={`${s.name}, ${inr(s.price)}, ${formatUnitPrice(s.price, size)}`}
                 onClick={() => setSelectedStoreIndex(i)}
+                onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setSelectedStoreIndex(i);}}}
+                onFocus={()=>setHoveredStoreIndex(i)} onBlur={()=>setHoveredStoreIndex(null)}
                 onMouseEnter={() => setHoveredStoreIndex(i)}
                 onMouseLeave={() => setHoveredStoreIndex(null)}
                 style={{
@@ -747,25 +723,30 @@ export function GroceryGridCard({
         )}
       </div>
 
-      <div style={{ display: 'flex', gap: 6, marginTop: 'auto', paddingTop: 4 }}>
-        <button
-          onClick={handleAddToCart}
-          disabled={activeStore.inStock !== true}
-          className="btn btn--secondary"
-          style={{ flex: 1, padding: '8px 0', fontSize: 12.5, fontWeight: 600, background: '#F3F0FE', color: 'var(--violet)', borderRadius: 9 }}
-        >
-          Add to Cart
-        </button>
-        <a
-          href={activeStore.url || '#'}
-          target="_blank"
-          rel="noreferrer"
-          className="btn btn--primary"
-          style={{ flex: 1, padding: '8px 0', fontSize: 12.5, fontWeight: 600, textDecoration: 'none', borderRadius: 9 }}
-        >
-          Buy Now
-        </a>
+      <OfferFreshness store={activeStore}/>
+      <OfferSavings store={activeStore} stores={dynamicStores}/>
+      <div style={{ display: 'flex', gap: 6, flexWrap:'wrap', marginTop: 'auto', paddingTop: 4 }}>
+        <BasketControl item={basketItem}/>
+        <BuyLink store={activeStore}/>
       </div>
     </article>
   );
+}
+function makeBasketItem(store:GroceryStore,groupKey:string,title:string,variant:GroceryVariant,size:GrocerySize):CartItem|null {
+ if(!uuid(store.id)||!priceFils(store.price))return null;
+ return {id:store.id,productId:store.product_id,conceptId:store.concept_id,groupKey,productKey:variant.legacy_key||groupKey,title,variantLabel:variant.variant_label,sizeKey:size.sizeKey,sizeLabel:formatNormalizedUnit(size.size_value,size.size_unit),price:Number(store.price),storeName:store.name,storeUrl:safeUrl(store.url),listingTitle:store.listing_title,imageUrl:store.image_url||'',qty:1,inStock:store.inStock,lastSeenAt:store.last_seen_at};
+}
+function BasketControl({item}:{item:CartItem|null}) {
+ const {items,addToCart,updateQty}=useCart();const qty=item?items.find(i=>i.id===item.id)?.qty||0:0;
+ return qty>0&&item?<div className="row" style={{flex:1,justifyContent:'space-between',gap:3}}><button className="chip" aria-label="Remove one pack" onClick={()=>updateQty(item.id,-1)}>−</button><b aria-live="polite">{qty}</b><button className="chip" disabled={item.inStock!==true||!item.storeUrl||qty>=1000} aria-label="Add one pack" onClick={()=>addToCart(item)}>+</button></div>:<button className="btn btn--secondary" disabled={!item||item.inStock!==true||!item.storeUrl} onClick={()=>{if(item)addToCart(item);}} style={{flex:1,padding:'8px 0',fontSize:13}}>Add to Cart</button>;
+}
+function BuyLink({store}:{store:GroceryStore}){const url=safeUrl(store.url);return store.inStock===true&&url?<a href={url} target="_blank" rel="noopener noreferrer" className="btn btn--primary" style={{flex:1,fontSize:13}}>Buy Now</a>:<button className="btn btn--secondary" disabled style={{flex:1,fontSize:12}}>{store.inStock!==true?'Unavailable':'No retailer link'}</button>;}
+function OfferFreshness({store}:{store:GroceryStore}){const stamp=store.last_seen_at?new Date(store.last_seen_at):null;const valid=stamp&&Number.isFinite(stamp.getTime());return <small className="muted" style={{fontSize:10,display:'block'}}> {valid?`Price checked ${stamp.toLocaleDateString('en-AE',{timeZone:'Asia/Dubai'})}`:'Price check date unavailable'} · Verify at retailer</small>;}
+
+function OfferSavings({store,stores}:{store:GroceryStore;stores:GroceryStore[]}){
+ if(!store.product_id||store.inStock!==true||!priceFils(store.price))return null;
+ const matches=stores.filter(o=>o.product_id===store.product_id&&o.inStock===true&&priceFils(o.price)&&o.origin===store.origin&&o.variety===store.variety&&o.is_organic===store.is_organic&&o.listing_title.trim().toLowerCase()===store.listing_title.trim().toLowerCase());
+ if(new Set(matches.map(o=>o.name)).size<2)return null;
+ const prices=matches.map(o=>Number(o.price));const diff=Math.max(...prices)-Math.min(...prices);if(diff<=0)return null;
+ return <small style={{fontSize:11,color:'var(--green)'}}>Same listed pack: {inr(diff)} price spread</small>;
 }

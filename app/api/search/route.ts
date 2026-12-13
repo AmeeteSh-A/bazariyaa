@@ -5,6 +5,7 @@ import { inr } from "../../../utils/format";
 import { searchGroceries } from "@/lib/grocery/search";
 import { defaultSelection, sortedPackSizes, sortedOffers } from "@/lib/grocery/selection";
 import { parseGroceryQuery } from "@/lib/grocery/query";
+import { admit } from "@/lib/grocery/limits";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
 const supabaseKey = process.env.SUPABASE_SECRET_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
@@ -42,6 +43,9 @@ export async function GET(request: Request) {
     if (type === "grocery") {
       const validation=parseGroceryQuery(trimmed);
       if(validation.error) return NextResponse.json({error:validation.error},{status:400});
+      const release=admit('grocery-autocomplete-fallback',240,12);
+      if(!release)return NextResponse.json({error:'Grocery search busy. Retry shortly.'},{status:429,headers:{'Retry-After':'2'}});
+      try {
       const data=await searchGroceries(trimmed,{autocomplete:true,limit:12});
       const mapped=(data.sections||[]).map((sec:any,idx:number)=>{
         const stores=sec.variants.flatMap((v:any)=>v.sizes.flatMap((s:any)=>s.stores.map((st:any)=>({...st,brand:v.brand}))));
@@ -55,12 +59,14 @@ export async function GET(request: Request) {
         const count=new Set(stores.map((st:any)=>st.name)).size;
         const url=new URLSearchParams({q:data.interpreted.corrected_query||trimmed,expand:sec.key,type:sec.key});
         if(sec.relevance===30000) url.set("prefix","1");
+        if(offer?.id) url.set("listing",String(offer.id));
         return {id:sec.key,name:sec.title,brand:offer?.brand||'',category:`${count} ${count===1?'retailer':'retailers'}${offer?' · '+offer.name:''}`,
           price:offer?`From ${inr(Number(offer.price))}`:'',image:offer?.image_url||undefined,
           href:`/grocery?${url}`,bucket:sec.relevance>=51000?'exact':'similar',rank:idx+1};
       });
       return NextResponse.json({query:trimmed,normalized_query:data.interpreted.corrected_query||trimmed,
         exact:mapped.filter((r:any)=>r.bucket==='exact'),similar:mapped.filter((r:any)=>r.bucket==='similar'),associated:[],meta:{total:mapped.length}});
+      }finally{release();}
     }
 
     const supabase = createClient(supabaseUrl, supabaseKey);

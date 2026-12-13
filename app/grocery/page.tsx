@@ -16,7 +16,6 @@ import {
   type BrowseRow
 } from '@/lib/grocery/navigation';
 
-import { CartProvider } from '@/components/Cart';
 
 export const revalidate = 60;
 
@@ -137,13 +136,15 @@ export default async function Page({
         }
       } catch { /* taxonomy unavailable: preserve ordinary search */ }
     }
-    return searchGroceries(q, {
+    const data=await searchGroceries(q, {
       exact,
       filters: inferredFamily ? { ...filters, nav: inferredFamily } : filters,
       offset,
       limit: 50,
       autocomplete: get('prefix') === '1'
     });
+    if(inferredFamily&&data.total===0&&offset===0&&Object.keys(filters).every(k=>k==='sort')&&Object.keys(parseGroceryQuery(q).filters).length===0){inferredFamily='';return searchGroceries(q,{exact,filters,offset,limit:50,autocomplete:get('prefix')==='1'});}
+    return data;
   };
 
   const [catalog, results] = await Promise.allSettled([
@@ -243,7 +244,6 @@ export default async function Page({
         </div>
       }
     >
-      <CartProvider>
         <GrocerySearch
           navigation={navigation}
           activeNavigation={activeNavigation}
@@ -252,7 +252,6 @@ export default async function Page({
           searchError={searchError}
           relatedFamily={relatedFamily}
         />
-      </CartProvider>
     </Suspense>
   );
 }

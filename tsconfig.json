@@ -36,7 +36,10 @@
     ".next/dev/types/**/*.ts"
   ],
   "exclude": [
-    "node_modules",
-    "_reference_old_app"
-  ]
+  "node_modules",
+  "_reference_old_app",
+  "_reference",
+  "data/grocery.ts",
+  "data/products.ts"
+]
 }

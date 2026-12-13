@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { admit } from '@/lib/grocery/limits';
 import { serverSupabase } from '@/lib/supabaseServer';
 import { parseGroceryQuery } from '@/lib/grocery/query';
 import { broadDepartment } from '@/lib/grocery/navigation';
@@ -17,6 +18,8 @@ export async function GET(request:Request) {
   if(!relatedOnly && Object.keys(parsed.filters).length) return NextResponse.json({groups:[],fallback:true});
   const supabase=serverSupabase();
   if(!supabase) return NextResponse.json({error:'Grocery database unavailable'},{status:503});
+  const release=admit('grocery-discovery',600,20);
+  if(!release)return NextResponse.json({error:'Grocery suggestions busy. Retry shortly.'},{status:429,headers:{'Retry-After':'2'}});
   try {
     const {data,error}=await supabase.rpc('grocery_discovery_catalog',{
       search_q:relatedOnly?'':parsed.text,
@@ -31,5 +34,5 @@ export async function GET(request:Request) {
   } catch(error) {
     console.error('Grocery discovery:',error);
     return NextResponse.json({error:'Discovery unavailable'},{status:503});
-  }
+  } finally {release();}
 }

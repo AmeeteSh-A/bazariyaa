@@ -154,7 +154,7 @@ export default function GroceryNavigation({
             </span>
 
             <span className="gs-cat__n">
-              {node.count}
+              {node.count||'Soon'}
             </span>
 
             {hasChildren && (

@@ -15,7 +15,8 @@ import type {
 import { useCart } from '@/components/Cart';
 import { processSmartList, extractTextFromImage } from '../actions';
 import SearchBar from '@/components/SearchBar';
-import { formatNormalizedUnit } from '@/utils/format';
+import { formatNormalizedUnit, inr } from '@/utils/format';
+import { addItems, subtotal, type CartItem } from '@/lib/grocery/basket';
 import { pageNumbers } from '@/lib/grocery/pagination';
 
 type Sort = 'relevance' | 'price' | 'unit';
@@ -47,7 +48,7 @@ export default function GrocerySearch({
   const params = useSearchParams();
   const router = useRouter();
 
-  const { addToCart, setCartOpen } = useCart();
+  const { items:cartItems,addMany, setCartOpen, wishes,toggleWish,recent,rememberProduct } = useCart();
 
   const activeNavLabel = navigation.find(
   node => node.id === activeNavigation
@@ -68,9 +69,14 @@ export default function GrocerySearch({
   const [isProcessingList, setIsProcessingList] = useState(false);
   const [isExtractingText, setIsExtractingText] = useState(false);
   const [listSummary, setListSummary] = useState<any[]>([]);
+  const [filterError,setFilterError]=useState('');
+  const [listError,setListError]=useState('');
+  const [showWishlist,setShowWishlist]=useState(false);
+  const listRequest=useRef(0);
+  const closeList=()=>{listRequest.current++;setIsProcessingList(false);setIsExtractingText(false);setModal(null);};
 
-  const [address, setAddress] = useState('South Asian University, New Delhi');
-  const locInputRef = useRef<HTMLInputElement>(null);
+  const [address, setAddress] = useState('Abu Dhabi');
+  useEffect(()=>{try{const saved=localStorage.getItem('bazariyaa_emirate');if(saved&&['Abu Dhabi','Dubai','Sharjah','Ajman','Ras Al Khaimah','Fujairah','Umm Al Quwain'].includes(saved))setAddress(saved);}catch{}},[]);
 
   const subsRef = useRef<HTMLDivElement>(null);
   const gridTopRef = useRef<HTMLDivElement>(null);
@@ -81,7 +87,7 @@ export default function GrocerySearch({
     setActiveForm(params.get('form') || 'All');
     setActiveType(params.get('type') || 'All');
     setSort((params.get('sort') as Sort) || (params.get('q') ? 'relevance' : 'price'));
-    setModal(params.get('list') ? 'list' : null);
+    listRequest.current++;setIsProcessingList(false);setIsExtractingText(false);setModal(params.get('list') ? 'list' : null);
   }, [params]);
 
   const updateUrl = (updates: Record<string, string | null>, options?: { scroll?: boolean }) => {
@@ -119,10 +125,13 @@ export default function GrocerySearch({
 };
 
   const handleExpandProduct = (p: PostgresGroceryProduct) => {
+    rememberProduct(p.key);
     setExpandKey(prev=>prev===p.key.toLowerCase()?'':p.key.toLowerCase());
   };
 
   const sections = searchResults?.sections || [];
+  const requestedListing=params.get('listing');
+  useEffect(()=>{if(requestedListing){const match=sections.find((s:any)=>s.variants?.some((v:any)=>v.sizes?.some((z:any)=>z.stores?.some((o:any)=>o.id===requestedListing))));if(match)rememberProduct(match.key);}},[requestedListing,searchResults]);
   const facets = searchResults?.facets || {};
   const brands = facets.brand || [];
   const forms = facets.form || [];
@@ -200,93 +209,36 @@ export default function GrocerySearch({
   }, [expandedSection, activeBrand, activeForm, sort, selectedUnit]);
 
   const submitList = async (t: string) => {
-    if (!t.trim()) return;
-    setIsProcessingList(true);
+    if (!t.trim()||isProcessingList) return;
+    const token=++listRequest.current;committed.current=false;setIsProcessingList(true);setListError('');setListSummary([]);
     try {
-    const res = await processSmartList(t);
-
-    if (res?.items) {
-      res.items.forEach((item: any) => addToCart(item));
-      setListSummary(res.summary || []);
-      setModal('summary');
-    }
-    else { setListSummary([{line: 'Shopping list', status:'miss', msg: res?.error || 'Unable to process list.'}]); setModal('summary'); }
-    } catch { setListSummary([{line:'Shopping list', status:'miss',msg:'Unable to process list. Please retry.'}]); setModal('summary'); } finally { setIsProcessingList(false); }
+      const res = await processSmartList(t);
+      if(token!==listRequest.current)return;
+      if(res.summary){setListSummary(res.summary);setModal('summary');}
+      else setListError(res.error||'Unable to process list.');
+    } catch {if(token===listRequest.current)setListError('Unable to process list. Please retry.');}
+    finally {if(token===listRequest.current)setIsProcessingList(false);}
   };
-
-  const handleFetchLocation = () => {
-    if (!navigator.geolocation) {
-      alert("Geolocation is not supported by your browser");
-      return;
-    }
-
-    setModal(null);
-    setAddress('Locating...');
-
-    navigator.geolocation.getCurrentPosition(async (position) => {
-      try {
-        const { latitude, longitude } = position.coords;
-        const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}`);
-        const data = await res.json();
-
-        if (data && data.address) {
-          const area = data.address.suburb || data.address.neighbourhood || data.address.city_district || "";
-          const city = data.address.city || data.address.town || data.address.state || "";
-          const shortAddr = [area, city].filter(Boolean).join(', ');
-
-          setAddress(shortAddr || data.display_name.split(',').slice(0, 2).join(','));
-        } else {
-          setAddress('Location Found');
-        }
-      } catch (err) {
-        console.error("Failed to reverse geocode:", err);
-        alert("Network error: Failed to pinpoint location!");
-        setAddress('South Asian University, New Delhi');
-      }
-    }, (err) => {
-      console.error("Geolocation error:", err);
-      alert("Access Denied: Please allow location access in your browser!");
-      setAddress('South Asian University, New Delhi');
-    });
-  };
-
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    if (file.size > 5 * 1024 * 1024) {
-      alert("File too large. Please upload an image or text file smaller than 5MB.");
-      e.target.value = '';
-      return;
-    }
-
-    if (file.type === "text/plain") {
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        const content = ev.target?.result as string;
-        setText(prev => prev ? prev + '\n' + content : content);
-      };
-      reader.readAsText(file);
-    } else if (file.type.startsWith("image/")) {
-      setIsExtractingText(true);
-      const reader = new FileReader();
-      reader.onload = async (ev) => {
-        const base64 = ev.target?.result as string;
-        const res = await extractTextFromImage(base64);
-        if (res.text) {
-          setText(prev => prev ? prev + '\n' + res.text : res.text);
-        } else {
-          alert(res.error || "Failed to read the image.");
-        }
-        setIsExtractingText(false);
-      };
-      reader.readAsDataURL(file);
-    } else {
-      alert("Invalid file type. Please upload a .txt or an image.");
-    }
-
-    e.target.value = '';
+    const file=e.target.files?.[0];e.target.value='';if(!file||isExtractingText||isProcessingList)return;
+    const token=++listRequest.current;setListError('');setIsExtractingText(true);
+    try {
+      if(file.size>2*1024*1024)throw new Error('Upload a file no larger than 2 MB.');
+      let extracted='';
+      if(file.type==='text/plain'||file.name.toLowerCase().endsWith('.txt'))extracted=await file.text();
+      else if(['image/jpeg','image/png','image/webp'].includes(file.type)){
+        const base64=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(new Error('Unable to read image.'));reader.readAsDataURL(file);});
+        const res=await extractTextFromImage(base64);if(!res.text)throw new Error(res.error||'Unable to read image.');extracted=res.text;
+      } else throw new Error('Choose a text, JPEG, PNG or WebP file.');
+      if(token===listRequest.current)setText(prev=>(prev?prev+'\n'+extracted:extracted).slice(0,10000));
+    }catch(err){if(token===listRequest.current)setListError(err instanceof Error?err.message:'Upload failed.');}
+    finally{if(token===listRequest.current)setIsExtractingText(false);}
   };
+  const stagedItems:CartItem[]=listSummary.flatMap(item=>item.items||[]);
+  const unresolved=listSummary.filter(item=>item.choices?.length).length;
+  const committed=useRef(false);
+  const commitList=()=>{if(committed.current||!stagedItems.length||unresolved)return;const next=addItems(cartItems,stagedItems);if(next.reduce((n,i)=>n+i.qty,0)!==cartItems.concat(stagedItems).reduce((n,i)=>n+i.qty,0)){setListError('Basket limit reached. Reduce quantities or split the list. Nothing was added.');return;}committed.current=true;addMany(stagedItems);setListSummary([]);setText('');setModal(null);setCartOpen(true);};
+
 
   return (
     <div className="container container--wide">
@@ -295,7 +247,7 @@ export default function GrocerySearch({
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
             <span className="deliver">
               <PinIcon size={15} color="var(--violet)" />
-              <span className="muted">Deliver to</span>
+              <span className="muted">Shopping in</span>
               <b>{address}</b>
               <a href="#" onClick={(e) => { e.preventDefault(); setModal('location'); }}>Change</a>
             </span>
@@ -303,7 +255,7 @@ export default function GrocerySearch({
 
           <div className="eyebrow" style={{ marginTop: 32 }}>Grocery price comparison</div>
           <h1 className="h1" style={{ fontSize: 'clamp(30px, 4vw, 40px)', marginTop: 10 }}>Find the best grocery prices without checking every store.</h1>
-          <p className="lead" style={{ marginTop: 14, fontSize: 17 }}>Search an item, or drop your entire list — we compare it across multiple Indian retailers.</p>
+          <p className="lead" style={{ marginTop: 14, fontSize: 17 }}>Search an item, or drop your entire list — we compare it across multiple UAE retailers. Catalog prices and delivery availability are verified on retailer websites.</p>
 
           <div style={{ marginTop: 28, maxWidth: 760 }}>
             <SearchBar
@@ -322,6 +274,10 @@ export default function GrocerySearch({
         <div className="gs-hero__banner"><img src="/assets/grocery/hero-banner.png" alt="Happy shopper next to Bazariyaa review badges" /></div>
       </section>
 
+      <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:18}}><button className="chip" onClick={()=>setShowWishlist(v=>!v)}>Saved products ({wishes.length})</button>{!q&&!activeNavigation&&navigation.filter(n=>!n.parent&&n.count>0).map(n=><button key={n.id} className="chip" onClick={()=>navigateCategory(n.id)}>{n.icon} {n.label}</button>)}</div>
+      {showWishlist&&<section className="card" style={{padding:14,marginBottom:16}}><b>Saved products</b>{!wishes.length&&<p className="muted">Tap a heart on any grocery card to save it.</p>}{wishes.map(key=><div key={key} className="row"><a href={'/grocery?'+new URLSearchParams({type:key,expand:key})}>{key.split(':').slice(1).join(':')||key}</a><button className="chip" onClick={()=>toggleWish(key)}>Remove</button></div>)}</section>}
+      {!q&&!activeNavigation&&recent.length>0&&<section aria-label="Recently viewed" style={{marginBottom:16}}><b>Recently compared</b><div className="scroll-x" style={{marginTop:8}}>{recent.map(key=><a key={key} className="chip" href={'/grocery?'+new URLSearchParams({type:key,expand:key})}>{key.split(':').slice(1).join(':')||key}</a>)}</div></section>}
+      {!q&&!activeNavigation&&(facets.retailer||[]).length>0&&<section aria-label="Browse retailers" style={{marginBottom:16}}><b>Browse by retailer</b><div className="scroll-x" style={{marginTop:8}}>{facets.retailer.map((r:any)=><button key={r.value} className="chip" onClick={()=>updateUrl({retailer:r.value,expand:null,listing:null})}>{r.label||r.value}</button>)}</div></section>}
       <div className="gs-layout">
         {navigationError ? (
   <aside className="gs-side">
@@ -398,11 +354,13 @@ export default function GrocerySearch({
                 {options.map((v:any)=><option key={v.value} value={v.value}>{v.label||v.value} ({v.count})</option>)}
               </select></label>;
             })}
-            <form key={`${params.get('min')||''}-${params.get('max')||''}`} className="row" style={{gap:4}} onSubmit={e=>{e.preventDefault();const data=new FormData(e.currentTarget);updateUrl({min:String(data.get('min')||'')||null,max:String(data.get('max')||'')||null,expand:null});}}>
+            <form key={`${params.get('min')||''}-${params.get('max')||''}`} className="row" style={{gap:4}} onSubmit={e=>{e.preventDefault();const data=new FormData(e.currentTarget);const min=String(data.get('min')||''),max=String(data.get('max')||'');if(min&&max&&Number(min)>Number(max)){setFilterError('Minimum price must not exceed maximum price.');return;}setFilterError('');updateUrl({min:min||null,max:max||null,expand:null});}}>
               <label>Price AED <input name="min" type="number" min="0" step="0.01" placeholder="Min" defaultValue={params.get('min')||''} style={{width:70}}/></label>
               <input name="max" type="number" min="0" step="0.01" placeholder="Max" aria-label="Maximum price" defaultValue={params.get('max')||''} style={{width:70}}/>
               <button className="chip" type="submit">Apply</button>
             </form>
+            <button className="chip" onClick={()=>{setFilterError('');updateUrl({brand:null,form:null,type:null,retailer:null,origin:null,variety:null,unit:null,min:null,max:null,organic:null,stock:null,category:null,expand:null,listing:null});}}>Reset filters</button>
+            {filterError&&<span role="alert" style={{color:'var(--red)'}}>{filterError}</span>}
             <label>
   <input
     type="checkbox"
@@ -464,6 +422,7 @@ export default function GrocerySearch({
             </div>
           )}
 
+          {relatedFamily&&currentPage<pageCount&&<button className="chip" style={{marginBottom:12}} onClick={()=>goToPage(pageCount)}>Related products after primary results →</button>}
           {products.length ? (
             <div style={{display:'grid',gap:12}}>
               <div ref={gridTopRef} style={{scrollMarginTop:'20px'}}/>
@@ -471,7 +430,7 @@ export default function GrocerySearch({
                 const open=expandedSection?.key===p.key;
                 return <div key={p.key} style={{display:'grid',gap:12,minWidth:0}}>
                   <GroceryCard p={p} preferredBrand={activeBrand==='All'?null:activeBrand} sort={sort} unit={selectedUnit}
-                    preferredQuantity={preferredQuantity} packPattern={packPattern} expanded={open} onExpand={handleExpandProduct}/>
+                    preferredQuantity={preferredQuantity} packPattern={packPattern} selectedListing={params.get('listing')||undefined} expanded={open} onExpand={handleExpandProduct}/>
                   {open&&<section aria-label={`All ${p.title} options`} style={{padding:'12px 0 18px',minWidth:0}}>
                     <div className="row" style={{justifyContent:'space-between',flexWrap:'wrap',marginBottom:12}}>
                       <h3 className="h3" style={{fontSize:18,margin:0}}>All {p.title} options ({expandedCards.length})</h3>
@@ -479,7 +438,7 @@ export default function GrocerySearch({
                     </div>
                     <div className="ggrid">
                       {expandedCards.map(item=><GroceryGridCard key={item.id} productKey={item.variant.legacy_key||p.legacy_key||p.key}
-                        title={p.title} fallbackImage={p.image_url} variant={item.variant} size={item.size}/>)}
+                        title={p.title} groupKey={p.key} selectedListing={params.get('listing')||undefined} fallbackImage={p.image_url} variant={item.variant} size={item.size}/>)}
                     </div>
                   </section>}
                 </div>;
@@ -505,59 +464,20 @@ export default function GrocerySearch({
             </form>
           </nav>}
           {!searchError && relatedFamily && currentPage === pageCount && (
-            <GroceryRelatedProducts source={relatedFamily}/>
+            <div id="grocery-related"><GroceryRelatedProducts source={relatedFamily}/></div>
           )}
 
         </div>
       </div>
 
       {modal === 'location' && (
-        <Modal title="Choose delivery location" subtitle="Prices and availability vary by area." onClose={() => setModal(null)}>
-          <div style={{ display: 'grid', gap: 12 }}>
-            <button onClick={handleFetchLocation} className="btn btn--primary" style={{ padding: '14px', borderRadius: 12, justifyContent: 'center' }}>
-              <PinIcon size={18} /> Use Current Location
-            </button>
-
-            <div style={{ textAlign: 'center', margin: '8px 0', fontSize: 12, color: 'var(--faint)' }}>OR</div>
-
-            <div style={{ display: 'flex', gap: 8 }}>
-              <input
-                ref={locInputRef}
-                type="text"
-                placeholder="Enter ZIP code or area"
-                className="input"
-                style={{ flex: 1, padding: '14px', borderRadius: 12, border: '1px solid var(--divider)' }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && e.currentTarget.value.trim() !== '') {
-                    const val = e.currentTarget.value.trim();
-                    setModal(null);
-                    setAddress('Setting...');
-                    setTimeout(() => setAddress(val), 400);
-                  }
-                }}
-              />
-              <button
-                type="button"
-                className="btn btn--secondary"
-                style={{ padding: '0 24px', borderRadius: 12, fontWeight: 600, background: 'var(--canvas)', border: '1px solid var(--divider)' }}
-                onClick={() => {
-                  if (locInputRef.current && locInputRef.current.value.trim() !== '') {
-                    const val = locInputRef.current.value.trim();
-                    setModal(null);
-                    setAddress('Setting...');
-                    setTimeout(() => setAddress(val), 400);
-                  }
-                }}
-              >
-                Set
-              </button>
-            </div>
-          </div>
+        <Modal title="Shopping location" subtitle="This preference does not yet filter retailer coverage. Confirm delivery and final charges with each retailer." onClose={() => setModal(null)}>
+          <div style={{display:'grid',gap:10}}>{['Abu Dhabi','Dubai','Sharjah','Ajman','Ras Al Khaimah','Fujairah','Umm Al Quwain'].map(city=><button key={city} className="chip" aria-pressed={address===city} onClick={()=>{setAddress(city);try{localStorage.setItem('bazariyaa_emirate',city);}catch{}setModal(null);}}>{city}</button>)}</div>
         </Modal>
       )}
 
       {modal === 'list' && (
-        <Modal title="Smart Grocery List" subtitle="Type, paste, upload a .txt, or upload a photo of your list." onClose={() => setModal(null)}>
+        <Modal title="Smart Grocery List" subtitle="Type, paste, upload a .txt, or upload a photo of your list." onClose={closeList}>
           <label className="visually-hidden" htmlFor="glist">Grocery list</label>
           <textarea
             id="glist"
@@ -578,14 +498,14 @@ export default function GrocerySearch({
             <label className="chip chip--dashed" style={{ cursor: 'pointer', margin: 0 }}>
               <UploadIcon size={14} />
               {isExtractingText ? 'Reading...' : 'Upload Image / .txt'}
-              <input type="file" accept="image/*,.txt" onChange={handleFileUpload} style={{ display: 'none' }} disabled={isExtractingText || isProcessingList} />
+              <input type="file" accept="image/jpeg,image/png,image/webp,.txt" onChange={handleFileUpload} style={{ display: 'none' }} disabled={isExtractingText || isProcessingList} />
             </label>
             <button type="button" className="chip chip--soft" onClick={() => setText(SAMPLE_LIST)} disabled={isExtractingText || isProcessingList}>
               Load Sample
             </button>
           </div>
 
-          <p className="muted" style={{fontSize:12}}>Single-vendor basket optimization is separate from search. Confirm your requested products first.</p>
+          <p className="muted" style={{fontSize:12}}>Images are sent to our external OCR provider (Groq) for text extraction. Upload only grocery lists, not personal documents. You can edit extracted text before searching. Maximum file size 2 MB.</p>{listError&&<p role="alert" style={{color:'var(--red)'}}>{listError}</p>}
           <div style={{ marginTop: 16 }}>
             <button
               type="button"
@@ -601,7 +521,7 @@ export default function GrocerySearch({
       )}
 
       {modal === 'summary' && (
-        <Modal title="List Processed" subtitle="Here is what we added to your basket." onClose={() => setModal(null)}>
+        <Modal title="Review shopping list" subtitle="Confirm your items before adding anything to your basket." onClose={closeList}>
           <div style={{ display: 'grid', gap: 10, maxHeight: '50vh', overflowY: 'auto', paddingRight: 8 }}>
             {listSummary.map((item, idx) => {
               let bg = '#fff';
@@ -629,15 +549,15 @@ export default function GrocerySearch({
                     <div style={{ paddingLeft: 12 }}>{icon}</div>
                   </div>
 
+                  {!hasChoices&&item.items?.length>0&&<button className="chip" onClick={()=>setListSummary(prev=>prev.map((row,i)=>i===idx?{...row,items:[],status:'miss',msg:'Item skipped.'}:row))}>Skip item</button>}
                   {hasChoices && (
                     <div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px dashed ${borderColor}`, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                       {item.choices.map((choice: any, cIdx: number) => (
                         <button
                           key={cIdx}
                           onClick={() => {
-                            choice.items.forEach((i: any) => addToCart(i));
                             const newSummary = [...listSummary];
-                            newSummary[idx] = { ...item, status: 'success', msg: `${choice.label} added.`, choices: null };
+                            newSummary[idx] = { ...item, items: choice.items, status: 'success', msg: `${choice.label} selected.`, choices: null };
                             setListSummary(newSummary);
                           }}
                           style={{ flex: 1, padding: '8px 4px', background: 'var(--violet)', color: '#fff', border: 'none', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
@@ -648,7 +568,7 @@ export default function GrocerySearch({
                       <button
                         onClick={() => {
                           const newSummary = [...listSummary];
-                          newSummary[idx] = { ...item, status: 'miss', msg: 'Item discarded.', choices: null };
+                          newSummary[idx] = { ...item, items:[], status: 'miss', msg: 'Item skipped.', choices: null };
                           setListSummary(newSummary);
                         }}
                         style={{ padding: '8px 12px', background: 'transparent', color: 'var(--red, #E22028)', border: '1px solid var(--red, #E22028)', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
@@ -661,9 +581,10 @@ export default function GrocerySearch({
               );
             })}
           </div>
-          <button onClick={() => { setModal(null); setCartOpen(true); }} className="btn btn--primary btn--block" style={{ marginTop: 16, padding: '12px', borderRadius: 12 }}>
-            View Cart
-          </button>
+          <p style={{marginTop:12}}>{stagedItems.length} selected · {inr(subtotal(stagedItems))} (products only)</p>
+          <p className="muted">{unresolved?`Choose or skip ${unresolved} unresolved entries.`:'Unavailable or skipped items will not be added.'}</p>
+          {listError&&<p role="alert" style={{color:'var(--red)'}}>{listError}</p>}<button className="chip" onClick={()=>setModal('list')}>Edit list</button>
+          <button disabled={!!unresolved||!stagedItems.length} onClick={commitList} className="btn btn--primary btn--block" style={{ marginTop:16,padding:'12px',borderRadius:12 }}>Add selected items to basket</button>
         </Modal>
       )}
 
@@ -673,13 +594,13 @@ export default function GrocerySearch({
 }
 
 function CartButton() {
-  const { setCartOpen, totalItems } = useCart();
+  const { setCartOpen, totalItems,totalPrice } = useCart();
   return (
     <button
       onClick={() => setCartOpen(true)}
-      aria-label="Open Cart"
+      aria-label={`Open basket, ${totalItems} packs, ${inr(totalPrice)}`} title={`${totalItems} packs · ${inr(totalPrice)} (products)`}
       style={{
-        position: 'fixed', bottom: 32, right: 32, width: 64, height: 64, borderRadius: '50%',
+        position: 'fixed', bottom: 32, right: 24, minWidth: 64, padding: totalItems?'0 18px':'0 16px', height: 64, borderRadius: '32px',
         background: 'var(--violet, #5E35B1)', color: 'white', border: 'none', cursor: 'pointer',
         zIndex: 9900, boxShadow: '0 8px 24px rgba(0,0,0,0.2)', display: 'flex', alignItems: 'center',
         justifyContent: 'center', transition: 'transform 0.2s ease'
@@ -692,6 +613,7 @@ function CartButton() {
         <circle cx="20" cy="21" r="1"></circle>
         <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"></path>
       </svg>
+      {totalItems>0&&<b style={{marginLeft:8,fontSize:13}}>{inr(totalPrice)}</b>}
       {totalItems > 0 && (
         <span style={{
           position: 'absolute', top: -2, right: -2, background: 'var(--red, #E22028)', color: 'white',
