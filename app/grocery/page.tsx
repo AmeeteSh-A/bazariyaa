@@ -2,6 +2,7 @@ import { Suspense } from 'react';
 import { redirect } from 'next/navigation';
 
 import GrocerySearch from '@/views/GrocerySearch';
+import AdditionalGroceryOffers from '@/components/AdditionalGroceryOffers';
 
 import { serverSupabase } from '@/lib/supabaseServer';
 
@@ -251,6 +252,8 @@ export default async function Page({
           searchResults={searchResults}
           searchError={searchError}
           relatedFamily={relatedFamily}
+          additionalOffers={<AdditionalGroceryOffers q={parsed.text || ''} vendor={get('retailer')}
+            showPreview={!exact && !get('prefix') && !get('list') && offset===0 && !parsed.error && Object.keys(filters).every(k=>['sort','retailer'].includes(k)) && Object.keys(parsed.filters).length===0}/>}
         />
     </Suspense>
   );

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { GroceryCard, GroceryGridCard, type PostgresGroceryProduct } from '@/components/GroceryCard';
 import { Modal } from '@/components/Modal';
@@ -28,7 +28,8 @@ export default function GrocerySearch({
   navigationError = '',
   searchResults,
   searchError = '',
-  relatedFamily = ''
+  relatedFamily = '',
+  additionalOffers
 }: {
   navigation: BrowseNode[];
   activeNavigation: string;
@@ -44,6 +45,7 @@ export default function GrocerySearch({
 
   searchError?: string;
   relatedFamily?: string;
+  additionalOffers?: ReactNode;
 }) {
   const params = useSearchParams();
   const router = useRouter();
@@ -327,6 +329,7 @@ export default function GrocerySearch({
                 {activeBrand !== 'All' && <span className="faint"> · {activeBrand}</span>}
               </h2>
               <div className="muted" style={{ fontSize: 13 }}>Showing {products.length ? offset+1 : 0}–{offset+products.length} of {total} product groups</div>
+              <a className="muted" style={{fontSize:13,textDecoration:'underline'}} href={`/grocery/catalog?${new URLSearchParams({q:searchQuery,retailer:params.get('retailer')||''}).toString()}`}>Browse additional retailer offers</a>
             </div>
             <label className="row" style={{ fontSize: 13 }}><span className="muted">Sort</span>
               <select className="chip" value={sort} onChange={e => { setSort(e.target.value as Sort); updateUrl({ sort: e.target.value }); }}>
@@ -447,7 +450,7 @@ export default function GrocerySearch({
           ) : !searchError ? (
             <div className="card" style={{ padding: 48, textAlign: 'center' }}>
               <div style={{ fontSize: 40 }}>🧺</div>
-              <b style={{ display: 'block', marginTop: 12 }}>No products here yet</b>
+              <b style={{ display: 'block', marginTop: 12 }}>No comparison-ready products here yet</b>
               <span className="muted" style={{ fontSize: 13.5 }}>Try another brand or search for a specific item.</span>
             </div>
           ) : null}
@@ -463,6 +466,7 @@ export default function GrocerySearch({
               <button type="submit" className="chip">Go</button>
             </form>
           </nav>}
+          {additionalOffers}
           {!searchError && relatedFamily && currentPage === pageCount && (
             <div id="grocery-related"><GroceryRelatedProducts source={relatedFamily}/></div>
           )}
