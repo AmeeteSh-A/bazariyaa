@@ -1,3 +1,4 @@
+import { groupedRows,groupSuggestions } from '@/lib/grocery/integrated-search';
 import { NextResponse } from 'next/server';
 import { admit } from '@/lib/grocery/limits';
 import { serverSupabase } from '@/lib/supabaseServer';
@@ -21,16 +22,13 @@ export async function GET(request:Request) {
   const release=admit('grocery-discovery',600,20);
   if(!release)return NextResponse.json({error:'Grocery suggestions busy. Retry shortly.'},{status:429,headers:{'Retry-After':'2'}});
   try {
-    const {data,error}=await supabase.rpc('grocery_discovery_catalog',{
-      search_q:relatedOnly?'':parsed.text,
-      requested_path:relatedOnly?source:(broadDepartment(parsed.text)||'')
-    });
-    if(error) throw error;
-    const catalog=data as DiscoveryCatalog;
-    if(!catalog||!Array.isArray(catalog.products)||!Array.isArray(catalog.related)) throw new Error('Invalid discovery response');
-    if(relatedOnly) return NextResponse.json({items:relatedProductSuggestions(catalog.related)});
-    const groups=buildDiscoverySuggestions(catalog,q);
-    return NextResponse.json({groups,fallback:!!q&&!catalog.focus});
+    let groups:ReturnType<typeof buildDiscoverySuggestions>=[];
+    const department=broadDepartment(parsed.text);
+    const {data,error}=await supabase.rpc('grocery_discovery_catalog',{search_q:relatedOnly?'':parsed.text,requested_path:relatedOnly?source:(department||'')});
+    if(relatedOnly){if(error)throw error;const catalog=data as DiscoveryCatalog;if(!catalog||!Array.isArray(catalog.related))throw Error('Invalid related response');return NextResponse.json({items:relatedProductSuggestions(catalog.related)});}
+    if(!error&&data&&Array.isArray(data.products)&&Array.isArray(data.related))groups=buildDiscoverySuggestions(data as DiscoveryCatalog,q).map(g=>({...g,items:g.items.filter(i=>i.kind!=='product')})).filter(g=>g.items.length);
+    if(q){const found=await groupedRows(department?'':parsed.text,department?{...parsed.filters,nav:department}:parsed.filters,false,0,8,true);const items=groupSuggestions(found.groups);if(items.length)groups.push({label:'Products',items});}
+    return NextResponse.json({groups,fallback:!!q&&!groups.some(g=>g.items.length)});
   } catch(error) {
     console.error('Grocery discovery:',error);
     return NextResponse.json({error:'Discovery unavailable'},{status:503});

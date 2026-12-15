@@ -1,11 +1,12 @@
 'use server';
 import { serverSupabase } from '@/lib/supabaseServer';
+import {stockStatus} from '@/lib/grocery/stock-status';
 import { formatNormalizedUnit } from '@/utils/format';
-import { searchGroceries } from '@/lib/grocery/search';
-import { parseGroceryQuery } from '@/lib/grocery/query';
 import { admit } from '@/lib/grocery/limits';
 import { sameText as same, compatibleListing, type CanonicalIdentity } from '@/lib/grocery/identity';
-import { normalizeListLine } from '@/lib/grocery/list-input';
+import { resolveUnifiedList } from '@/offer-actions';
+import { lookupOffers } from '@/lib/grocery/unified-offers';
+import { isBrowseId, offerCartItem } from '@/lib/grocery/offer-types';
 import { uuid, safeUrl, normalizePack, parseSize, priceFils, optimizeRequirements, MAX_LINES, MAX_PACKS, type CartItem, type Preferences, type Requirement } from '@/lib/grocery/basket';
 type Listing = {
     id: string;
@@ -21,13 +22,14 @@ type Listing = {
     base_unit: string;
     in_stock: boolean | null;
     last_seen_at: string | null;
+    source_observed_date: string | null;
     form: string | null;
     variety: string | null;
     origin: string | null;
     is_organic: boolean | null;
     brand: string | null;
 };
-const columns = 'id,product_id,concept_id,title,retailer,product_url,image_url,price,currency,base_qty,base_unit,in_stock,last_seen_at,form,variety,origin,is_organic,brand';
+const columns = 'id,product_id,concept_id,title,retailer,product_url,image_url,price,currency,base_qty,base_unit,in_stock,last_seen_at,source_observed_date,form,variety,origin,is_organic,brand';
 function validRequest(items: unknown): items is CartItem[] {
     return Array.isArray(items) && items.length > 0 && items.length <= MAX_LINES && items.every(i => i && typeof i.id === 'string' && i.id.length <= 500 && Number.isSafeInteger(i.qty) && i.qty >= 1 && i.qty <= MAX_PACKS && typeof i.sizeKey === 'string' && i.sizeKey.length <= 80 && typeof i.title === 'string' && i.title.length <= 500 && ['productKey', 'variantLabel', 'listingTitle', 'sizeLabel', 'storeName', 'storeUrl', 'imageUrl'].every(k => typeof i[k] === 'string' && i[k].length <= 4096) && (!i.productId || uuid(i.productId))) && new Set(items.map(i => i.id)).size === items.length;
 }
@@ -56,7 +58,7 @@ function asItem(row: Listing, base: CartItem, qty = base.qty): CartItem | null {
     const price = priceFils(row.price);
     if (!pack || !price || row.currency !== 'AED')
         return null;
-    return { ...base, id: row.id, productId: row.product_id, conceptId: row.concept_id || undefined, sizeKey: `${pack.value}${pack.unit}`, sizeLabel: formatNormalizedUnit(pack.value, pack.unit), price: price / 100, storeName: row.retailer, storeUrl: safeUrl(row.product_url), listingTitle: row.title, imageUrl: safeUrl(row.image_url), qty, inStock: row.in_stock, lastSeenAt: row.last_seen_at };
+    return { ...base, id: row.id, productId: row.product_id, conceptId: row.concept_id || undefined, sizeKey: `${pack.value}${pack.unit}`, sizeLabel: formatNormalizedUnit(pack.value, pack.unit), price: price / 100, storeName: row.retailer, storeUrl: safeUrl(row.product_url), listingTitle: row.title, imageUrl: safeUrl(row.image_url), qty, inStock: stockStatus({stock:row.in_stock,date:row.source_observed_date}).recentIn?true:stockStatus({stock:row.in_stock,date:row.source_observed_date}).recentOut?false:null, recordedStock:row.source_observed_date?row.in_stock:null, lastSeenAt: row.source_observed_date };
 }
 // Canonical variants can have separate product IDs for different normalized pack sizes.
 // Expand only exact canonical brand + variant matches; the identity helper still
@@ -102,11 +104,21 @@ export async function refreshBasket(items: CartItem[]) {
     try {
         const rows = await fetchRows('id', items.map(i => i.id).filter(uuid));
         const map = new Map(rows.map(r => [r.id, r]));
+        const browse = new Map((await lookupOffers(items.filter(i=>isBrowseId(i.id)).map(i=>i.id))).map(o=>[o.offer_id,o]));
         const changes: {
             id: string;
             message: string;
         }[] = [];
         const refreshed = items.map(i => {
+            if(isBrowseId(i.id)) {
+                const offer=browse.get(i.id), next=offer&&offerCartItem(offer,i.qty);
+                if(!offer||!next||!same(i.listingTitle,offer.title)||!same(i.storeName,offer.retailer)||i.sizeKey!==next.sizeKey||i.sizeLabel!==next.sizeLabel||safeUrl(i.storeUrl)!==next.storeUrl){
+                    changes.push({id:i.id,message:'Offer identity or pack changed; re-add it from search.'});return {...i,inStock:false,storeUrl:''};
+                }
+                if(next.price!==i.price)changes.push({id:i.id,message:`Recorded price changed from AED ${i.price} to AED ${next.price}`});
+                // Supplemental prices/stock are observations, not live retailer verification.
+                changes.push({id:i.id,message:'Recorded offer only. Confirm current price and stock at retailer.'});return {...next,groupKey:i.groupKey||next.groupKey,productKey:i.productKey||next.productKey};
+            }
             const row = map.get(i.id);
             const next = row && asItem(row, i);
             const oldPack = parseSize(i.sizeKey), newPack = next && parseSize(next.sizeKey);
@@ -192,97 +204,9 @@ export async function basketAlternatives(item: CartItem) {
     }
 }
 export async function processSmartList(listText: string) {
-    if (typeof listText !== 'string' || listText.length > 10000)
-        return { error: 'List is too long.' };
-    const lines = listText.split(/\n|;|,\s+/).map(l => l.trim().replace(/^\s*(?:[-*•]\s+|\d+[.)]\s+)/, '')).filter(Boolean);
-    if (lines.length > 50)
-        return { error: 'Please use at most 50 list lines.' };
-    const release = admit('grocery-smart-list', 30, 4);
-    if (!release)
-        return { error: 'List processing busy. Retry shortly.' };
-    try {
-        const items: any[] = [];
-        const summary: any[] = [];
-        const resolve = async (line: string) => {
-            const normalized = normalizeListLine(line);
-            const parsed = parseGroceryQuery(normalized.text, 'list');
-            const miss = (msg: string) => ({ items: [], summaryItem: { line, status: 'miss', msg } });
-            if (normalized.error)
-                return miss(normalized.error);
-            if (parsed.error)
-                return miss(parsed.error);
-            if (!parsed.text)
-                return miss('Specify a product name.');
-            try {
-                const data = await searchGroceries(normalized.text, { mode: 'list', limit: 100 });
-                const candidates: any[] = [];
-                for (const section of data.sections) {
-                    for (const variant of section.variants || []) {
-                        let best: any = null;
-                        for (const size of variant.sizes || []) {
-                            const pack = Number(size.size_value);
-                            if (!Number.isFinite(pack) || pack <= 0)
-                                continue;
-                            if (parsed.quantity && size.size_unit !== parsed.quantity.unit)
-                                continue;
-                            if (parsed.packQuantity && (size.size_unit !== parsed.packQuantity.unit || pack !== parsed.packQuantity.value))
-                                continue;
-                            const qty = parsed.packCount ?? (parsed.quantity ? Math.ceil(parsed.quantity.value / pack) : 1);
-                            if (!Number.isSafeInteger(qty) || qty < 1 || qty > MAX_PACKS)
-                                continue;
-                            for (const store of size.stores || []) {
-                                const price = Number(store.price);
-                                if (store.inStock !== true || !uuid(store.id) || !safeUrl(store.url) || !priceFils(price))
-                                    continue;
-                                const cost = Math.round(price * 100) * qty;
-                                const excess = parsed.quantity ? qty * pack - parsed.quantity.value : 0;
-                                if (parsed.filters.max_price && cost > Number(parsed.filters.max_price) * 100)
-                                    continue;
-                                if (!best || cost < best.cost || (cost === best.cost && excess < best.excess)) {
-                                    best = { cost, excess, qty, section, variant, size, store, price };
-                                }
-                            }
-                        }
-                        if (best)
-                            candidates.push(best);
-                    }
-                }
-                candidates.sort((a, b) => b.section.relevance - a.section.relevance || a.cost - b.cost || a.excess - b.excess);
-                if (!candidates.length)
-                    return miss('No available compatible product or pack was found.');
-                const makeItem = (c: any) => ({
-                    id: c.store.id, productId: c.store.product_id, conceptId: c.store.concept_id, groupKey: c.section.key, inStock: true, lastSeenAt: c.store.last_seen_at,
-                    productKey: c.variant.legacy_key || c.section.legacy_key || c.section.key, title: c.section.title, variantLabel: c.variant.variant_label,
-                    sizeKey: c.size.sizeKey, sizeLabel: formatNormalizedUnit(c.size.size_value, c.size.size_unit),
-                    price: c.price, storeName: c.store.name, storeUrl: c.store.url, listingTitle: c.store.listing_title,
-                    imageUrl: c.store.image_url || '', qty: c.qty,
-                });
-                const first = candidates[0];
-                const corrected = data.interpreted?.corrected_query;
-                const label = (c: any) => `${c.store.listing_title || c.section.title} · ${c.store.name} · ${c.qty} × ${formatNormalizedUnit(c.size.size_value, c.size.size_unit)} · AED ${(c.cost / 100).toFixed(2)}${c.excess > 0 ? ` · extra ${c.excess} ${parsed.quantity?.unit || ''}` : ''}`;
-                if (candidates.length === 1 && data.total === 1 && !corrected && !!(parsed.quantity || parsed.packCount) && first.excess === 0 && first.section.relevance >= 51000) {
-                    return { items: [makeItem(first)], summaryItem: { line, status: 'success', msg: `Ready: ${label(first)}`, items: [makeItem(first)] } };
-                }
-                const choices = candidates.slice(0, 5).map(c => ({ label: label(c), items: [makeItem(c)] }));
-                return { items: [], summaryItem: { line, status: 'suggestion', msg: corrected ? `Did you mean ${corrected}? Choose an available product.` : 'Confirm the product, brand and pack before adding.', choices } };
-            }
-            catch (error) {
-                console.error('Smart grocery search:', error);
-                return miss('Search failed. Please retry this item.');
-            }
-        };
-        for (let i = 0; i < lines.length; i += 5) {
-            const batch = await Promise.all(lines.slice(i, i + 5).map(resolve));
-            for (const result of batch) {
-                items.push(...result.items);
-                summary.push(result.summaryItem);
-            }
-        }
-        return { items, summary };
-    }
-    finally {
-        release();
-    }
+ const result=await resolveUnifiedList(listText);
+ if(result.error)return {error:result.error};
+ return {items:[],summary:(result.lines||[]).map(l=>({line:l.line,status:l.choices.length?'suggestion':'miss',msg:l.message,choices:l.choices.map(c=>({label:c.label,items:[c.item]}))}))};
 }
 export async function extractTextFromImage(base64Image: string) {
     if (typeof base64Image !== 'string' || base64Image.length > 3 * 1024 * 1024 || !/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(base64Image))

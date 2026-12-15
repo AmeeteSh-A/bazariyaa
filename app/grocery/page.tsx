@@ -2,11 +2,9 @@ import { Suspense } from 'react';
 import { redirect } from 'next/navigation';
 
 import GrocerySearch from '@/views/GrocerySearch';
-import AdditionalGroceryOffers from '@/components/AdditionalGroceryOffers';
 
-import { serverSupabase } from '@/lib/supabaseServer';
 
-import { searchGroceries } from '@/lib/grocery/search';
+import { searchIntegratedGroceries, groupedBrowseRows } from '@/lib/grocery/integrated-search';
 
 import { parseGroceryQuery, type GroceryFilters } from '@/lib/grocery/query';
 import { exactFamilyPath, isFamilyPath } from '@/lib/grocery/discovery';
@@ -18,7 +16,7 @@ import {
 } from '@/lib/grocery/navigation';
 
 
-export const revalidate = 60;
+export const dynamic = 'force-dynamic';
 
 export default async function Page({
   searchParams
@@ -108,7 +106,6 @@ export default async function Page({
     ) / 50
   ) * 50;
 
-  const supabase = serverSupabase();
 
   let rows: BrowseRow[] = [];
 
@@ -123,30 +120,9 @@ export default async function Page({
   let searchError = '';
   let navigationError = '';
 
-  const catalogPromise = supabase
-    ? Promise.resolve(supabase.rpc('grocery_browse_nodes'))
-    : Promise.reject(new Error('No database connection'));
-  let inferredFamily = '';
-
-  const primarySearch = async () => {
-    if (q && !exact && !filters.nav && !filters.type) {
-      try {
-        const result = await catalogPromise;
-        if (!result.error && Array.isArray(result.data)) {
-          inferredFamily = exactFamilyPath(result.data, q);
-        }
-      } catch { /* taxonomy unavailable: preserve ordinary search */ }
-    }
-    const data=await searchGroceries(q, {
-      exact,
-      filters: inferredFamily ? { ...filters, nav: inferredFamily } : filters,
-      offset,
-      limit: 50,
-      autocomplete: get('prefix') === '1'
-    });
-    if(inferredFamily&&data.total===0&&offset===0&&Object.keys(filters).every(k=>k==='sort')&&Object.keys(parseGroceryQuery(q).filters).length===0){inferredFamily='';return searchGroceries(q,{exact,filters,offset,limit:50,autocomplete:get('prefix')==='1'});}
-    return data;
-  };
+  const catalogPromise = groupedBrowseRows();
+  const inferredFamily = '';
+  const primarySearch = () => searchIntegratedGroceries(q,{exact,filters,offset,limit:50,autocomplete:get('prefix')==='1'});
 
   const [catalog, results] = await Promise.allSettled([
     catalogPromise, primarySearch()
@@ -154,10 +130,9 @@ export default async function Page({
 
   if (
     catalog.status === 'fulfilled' &&
-    !catalog.value.error &&
-    Array.isArray(catalog.value.data)
+    Array.isArray(catalog.value)
   ) {
-    rows = catalog.value.data;
+    rows = catalog.value;
   } else {
     navigationError =
       'Category navigation could not be loaded.';
@@ -252,8 +227,6 @@ export default async function Page({
           searchResults={searchResults}
           searchError={searchError}
           relatedFamily={relatedFamily}
-          additionalOffers={<AdditionalGroceryOffers q={parsed.text || ''} vendor={get('retailer')}
-            showPreview={!exact && !get('prefix') && !get('list') && offset===0 && !parsed.error && Object.keys(filters).every(k=>['sort','retailer'].includes(k)) && Object.keys(parsed.filters).length===0}/>}
         />
     </Suspense>
   );

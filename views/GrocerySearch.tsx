@@ -1,8 +1,12 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { GroceryCard, GroceryGridCard, type PostgresGroceryProduct } from '@/components/GroceryCard';
+import { OfferHistoryDialog } from '@/components/OfferHistory';
+import { getSavedOfferNames } from '@/offer-actions';
+import { isBrowseId, offerHref } from '@/lib/grocery/offer-types';
+import { uuid } from '@/lib/grocery/basket';
 import { Modal } from '@/components/Modal';
 import { ChevronRight, ListIcon, PinIcon, UploadIcon, CheckIcon } from '@/components/Icons';
 import GroceryNavigation from '@/components/GroceryNavigation';
@@ -28,8 +32,7 @@ export default function GrocerySearch({
   navigationError = '',
   searchResults,
   searchError = '',
-  relatedFamily = '',
-  additionalOffers
+  relatedFamily = ''
 }: {
   navigation: BrowseNode[];
   activeNavigation: string;
@@ -40,12 +43,12 @@ export default function GrocerySearch({
     sections: any[];
     facets: any;
     total?: number;
+    offer_total?: number;
     next_cursor?: number | null;
   };
 
   searchError?: string;
   relatedFamily?: string;
-  additionalOffers?: ReactNode;
 }) {
   const params = useSearchParams();
   const router = useRouter();
@@ -74,6 +77,12 @@ export default function GrocerySearch({
   const [filterError,setFilterError]=useState('');
   const [listError,setListError]=useState('');
   const [showWishlist,setShowWishlist]=useState(false);
+  const [savedNames,setSavedNames]=useState<Record<string,string>>({});
+  useEffect(()=>{let active=true;const ids=[...new Set([...wishes,...recent])].filter(k=>typeof k==='string').slice(0,500);if(ids.length)getSavedOfferNames(ids).then(names=>{if(active)setSavedNames(names);}).catch(()=>{});return ()=>{active=false;};},[wishes,recent]);
+  const isOfferKey=(key:string):boolean=>isBrowseId(key)||(uuid(key)&&!!savedNames[key]);
+  const savedHref=(key:string)=>'/grocery?'+new URLSearchParams({type:key,expand:key});
+  const savedLabel=(key:string)=>savedNames[key]||searchResults?.sections?.find(p=>p.key===key)?.title||(isOfferKey(key)?'Saved retailer offer':key.split(':').slice(1).join(':')||key);
+  const directOffer=params.get('offer');
   const listRequest=useRef(0);
   const closeList=()=>{listRequest.current++;setIsProcessingList(false);setIsExtractingText(false);setModal(null);};
 
@@ -190,7 +199,7 @@ export default function GrocerySearch({
         const sortedStores = [...(s.stores || [])].sort((a: any, b: any) => Number(b.inStock === true) - Number(a.inStock === true) || a.price - b.price);
         if (sortedStores.length === 0) continue;
         const minPrice = sortedStores[0].inStock === true ? Number(sortedStores[0].price) : Infinity;
-        const minUnitPrice = s.size_value > 0 ? minPrice / s.size_value : s.from_unit_price || 0;
+        const minUnitPrice = s.size_value > 0 ? minPrice / s.size_value : Infinity;
         items.push({
           id: `${expandedSection.key}-${v.variant}-${v.brand}-${v.form}-${v.is_organic}-${v.origin}-${v.variety}-${s.sizeKey}`,
           variant: v,
@@ -257,7 +266,7 @@ export default function GrocerySearch({
 
           <div className="eyebrow" style={{ marginTop: 32 }}>Grocery price comparison</div>
           <h1 className="h1" style={{ fontSize: 'clamp(30px, 4vw, 40px)', marginTop: 10 }}>Find the best grocery prices without checking every store.</h1>
-          <p className="lead" style={{ marginTop: 14, fontSize: 17 }}>Search an item, or drop your entire list — we compare it across multiple UAE retailers. Catalog prices and delivery availability are verified on retailer websites.</p>
+          <p className="lead" style={{ marginTop: 14, fontSize: 17 }}>Search an item, or drop your entire list — we compare it across multiple UAE retailers. Prices are last recorded; confirm current price, stock and delivery at each retailer.</p>
 
           <div style={{ marginTop: 28, maxWidth: 760 }}>
             <SearchBar
@@ -277,8 +286,8 @@ export default function GrocerySearch({
       </section>
 
       <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:18}}><button className="chip" onClick={()=>setShowWishlist(v=>!v)}>Saved products ({wishes.length})</button>{!q&&!activeNavigation&&navigation.filter(n=>!n.parent&&n.count>0).map(n=><button key={n.id} className="chip" onClick={()=>navigateCategory(n.id)}>{n.icon} {n.label}</button>)}</div>
-      {showWishlist&&<section className="card" style={{padding:14,marginBottom:16}}><b>Saved products</b>{!wishes.length&&<p className="muted">Tap a heart on any grocery card to save it.</p>}{wishes.map(key=><div key={key} className="row"><a href={'/grocery?'+new URLSearchParams({type:key,expand:key})}>{key.split(':').slice(1).join(':')||key}</a><button className="chip" onClick={()=>toggleWish(key)}>Remove</button></div>)}</section>}
-      {!q&&!activeNavigation&&recent.length>0&&<section aria-label="Recently viewed" style={{marginBottom:16}}><b>Recently compared</b><div className="scroll-x" style={{marginTop:8}}>{recent.map(key=><a key={key} className="chip" href={'/grocery?'+new URLSearchParams({type:key,expand:key})}>{key.split(':').slice(1).join(':')||key}</a>)}</div></section>}
+      {showWishlist&&<section className="card" style={{padding:14,marginBottom:16}}><b>Saved products</b>{!wishes.length&&<p className="muted">Tap a heart on any grocery card to save it.</p>}{wishes.map(key=><div key={key} className="row"><a href={savedHref(key)}>{savedLabel(key)}</a><button className="chip" onClick={()=>toggleWish(key)}>Remove</button></div>)}</section>}
+      {!q&&!activeNavigation&&recent.length>0&&<section aria-label="Recently viewed" style={{marginBottom:16}}><b>Recently compared</b><div className="scroll-x" style={{marginTop:8}}>{recent.map(key=><a key={key} className="chip" href={savedHref(key)}>{savedLabel(key)}</a>)}</div></section>}
       {!q&&!activeNavigation&&(facets.retailer||[]).length>0&&<section aria-label="Browse retailers" style={{marginBottom:16}}><b>Browse by retailer</b><div className="scroll-x" style={{marginTop:8}}>{facets.retailer.map((r:any)=><button key={r.value} className="chip" onClick={()=>updateUrl({retailer:r.value,expand:null,listing:null})}>{r.label||r.value}</button>)}</div></section>}
       <div className="gs-layout">
         {navigationError ? (
@@ -328,8 +337,7 @@ export default function GrocerySearch({
                 {activeType !== 'All' && <span style={{ color: 'var(--violet)' }}> · {types.find((t:any)=>t.value===activeType)?.label || activeType}</span>}
                 {activeBrand !== 'All' && <span className="faint"> · {activeBrand}</span>}
               </h2>
-              <div className="muted" style={{ fontSize: 13 }}>Showing {products.length ? offset+1 : 0}–{offset+products.length} of {total} product groups</div>
-              <a className="muted" style={{fontSize:13,textDecoration:'underline'}} href={`/grocery/catalog?${new URLSearchParams({q:searchQuery,retailer:params.get('retailer')||''}).toString()}`}>Browse additional retailer offers</a>
+              <div className="muted" style={{ fontSize: 13 }}>Showing {products.length ? offset+1 : 0}–{offset+products.length} of {total} results</div>
             </div>
             <label className="row" style={{ fontSize: 13 }}><span className="muted">Sort</span>
               <select className="chip" value={sort} onChange={e => { setSort(e.target.value as Sort); updateUrl({ sort: e.target.value }); }}>
@@ -340,6 +348,7 @@ export default function GrocerySearch({
             </label>
           </div>
 
+          <p className="muted" style={{fontSize:12}}>{total.toLocaleString()} product groups · {(searchResults?.offer_total??total).toLocaleString()} retailer offers. Choose a pack and retailer to compare recorded prices.</p>
           <div className="row" style={{gap:8,flexWrap:'wrap',marginBottom:16}}>
             {([
   ['retailer', 'Retailer'],
@@ -450,7 +459,7 @@ export default function GrocerySearch({
           ) : !searchError ? (
             <div className="card" style={{ padding: 48, textAlign: 'center' }}>
               <div style={{ fontSize: 40 }}>🧺</div>
-              <b style={{ display: 'block', marginTop: 12 }}>No comparison-ready products here yet</b>
+              <b style={{ display: 'block', marginTop: 12 }}>No products here yet</b>
               <span className="muted" style={{ fontSize: 13.5 }}>Try another brand or search for a specific item.</span>
             </div>
           ) : null}
@@ -466,7 +475,6 @@ export default function GrocerySearch({
               <button type="submit" className="chip">Go</button>
             </form>
           </nav>}
-          {additionalOffers}
           {!searchError && relatedFamily && currentPage === pageCount && (
             <div id="grocery-related"><GroceryRelatedProducts source={relatedFamily}/></div>
           )}
@@ -592,6 +600,7 @@ export default function GrocerySearch({
         </Modal>
       )}
 
+      {directOffer && <OfferHistoryDialog id={directOffer} onClose={()=>updateUrl({offer:null},{scroll:false})}/>}
       <CartButton />
     </div>
   );

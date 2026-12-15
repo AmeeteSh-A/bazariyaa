@@ -1,15 +1,20 @@
 'use client';
 
+
 import { useState, useEffect } from 'react';
+import { offerCartItem, type Offer } from '@/lib/grocery/offer-types';
+import { PriceHistoryButton } from './OfferHistory';
+import { stockStatus } from '@/lib/grocery/stock-status';
 import { inr, formatNormalizedUnit } from '@/utils/format';
 import { HeartIcon } from './Icons';
 import { useCart, type CartItem } from './Cart';
 import { safeUrl, uuid, priceFils } from '@/lib/grocery/basket';
 import { VendorImage } from './VendorImage';
 import { defaultSelection, sortedPackSizes, sortedOffers, matchesPreferred, type PreferredQuantity } from '@/lib/grocery/selection';
+import { groupPackOptions, packOptionKey, selectGroupPack, type PackOption } from '@/lib/grocery/pack-options';
 
-export type GroceryStore = { id?: string; product_id?:string; concept_id?:string; last_seen_at?:string|null; origin?:string|null; variety?:string|null; is_organic?:boolean|null; preferred_pack?: boolean; name: string; listing_title: string; price: number; inStock: boolean | null; url: string; image_url: string | null; };
-export type GrocerySize = { sizeKey: string; size_value: number; size_unit: string; from_unit_price: number | null; stores: GroceryStore[]; };
+export type GroceryStore = { importedOffer?:Offer; reportedStock?:boolean|null; observedDate?:string|null; id?: string; product_id?:string; concept_id?:string; last_seen_at?:string|null; origin?:string|null; variety?:string|null; is_organic?:boolean|null; preferred_pack?: boolean; name: string; listing_title: string; price: number; inStock: boolean | null; url: string; image_url: string | null; };
+export type GrocerySize = { displayLabel?:string; sizeKey: string; size_value: number; size_unit: string; from_unit_price: number | null; stores: GroceryStore[]; };
 export type GroceryVariant = { is_organic?: boolean | null; legacy_key?: string; origin?: string|null; variety?: string|null; brand: string; variant: string; form: string; variant_label: string; sizes: GrocerySize[]; };
 export type PostgresGroceryProduct = {
   key: string;
@@ -117,14 +122,20 @@ export function GroceryCard({
   const currentVariant = p.variants[variantIdx] || p.variants[0];
   const sortedSizes = sortedPackSizes(currentVariant?.sizes || []);
   const currentSize = sortedSizes[sizeIdx] || sortedSizes[0];
+  const packOptions = groupPackOptions(p.variants);
+  const currentPackKey = currentSize ? packOptionKey(currentSize) : null;
   const dynamicStores = sortedOffers(currentSize?.stores || []);
   const setSelectedStoreIndex=(i:number)=>setSelection(prev=>({...prev,store:i}));
   const chooseVariant=(idx:number)=>{
     const v=p.variants[idx];
-    const chosen=defaultSelection([v],null,sort,unit,preferredQuantity,packPattern);
-    setSelection({...chosen,variant:idx});setHoveredStoreIndex(null);
+    const samePack=packOptions.find(o=>o.key===currentPackKey && o.choices.some(c=>c.variant===idx));
+    const chosen=samePack?selectGroupPack(p.variants,samePack,idx,preferredBrand,preferredQuantity,packPattern):null;
+    setSelection(chosen?.variant===idx?chosen:{...defaultSelection([v],null,sort,unit,preferredQuantity,packPattern),variant:idx});setHoveredStoreIndex(null);
   };
-  const chooseSize=(idx:number)=>{setSelection(prev=>({...prev,size:idx,store:0}));setHoveredStoreIndex(null);};
+  const choosePack=(option:PackOption<GrocerySize>)=>{
+    const chosen=selectGroupPack(p.variants,option,variantIdx,preferredBrand,preferredQuantity,packPattern);
+    if(chosen){setSelection(chosen);setHoveredStoreIndex(null);}
+  };
 
   if (!currentVariant || !currentSize || dynamicStores.length === 0) return null;
 
@@ -134,8 +145,8 @@ export function GroceryCard({
   const storeCols = Math.min(storeCount, 3);
   const isSingleStore = storeCount === 1;
   const isTwoStores = storeCount === 2;
-  const isDense = storeCount > 3 || p.variants.length > 3 || sortedSizes.length > 4;
-  const isLowestSelected = storeCount > 1 && selectedStoreIndex === 0 && activeStore.inStock === true;
+  const isDense = storeCount > 3 || p.variants.length > 3 || packOptions.length > 4;
+  const isLowestSelected = storeCount > 1 && storeStockStatus(activeStore).recentIn && dynamicStores.filter(s=>storeStockStatus(s).recentIn).length>1 && dynamicStores.filter(s=>storeStockStatus(s).recentIn).every(s=>s.price>=activeStore.price);
 
   const hasMoreBrands = p.variants.length > 3;
   const visibleVariantIndices = hasMoreBrands
@@ -260,19 +271,21 @@ export function GroceryCard({
             </div>
           )}
 
-          <div className="row" style={{ gap: 6, marginTop: p.variants.length > 1 ? 8 : 10, flexWrap: 'wrap' }}>
-            {sortedSizes.map((s, idx) => (
-              <button
-                key={s.sizeKey}
+          <div className="row" role="group" aria-label="Available pack sizes" style={{ gap: 6, marginTop: p.variants.length > 1 ? 8 : 10, flexWrap: 'wrap' }}>
+            {packOptions.map(option => {
+              const s=option.size;
+              const label=s.displayLabel || formatNormalizedUnit(s.size_value,s.size_unit);
+              const otherVariant=!option.choices.some(c=>c.variant===variantIdx);
+              return <button
+                key={option.key}
                 type="button"
                 className="variant"
-                aria-pressed={idx === sizeIdx}
-                onClick={() => chooseSize(idx)}
-                style={!isDense && sortedSizes.length <= 2 ? { padding: '6px 12px' } : undefined}
-              >
-                {formatNormalizedUnit(s.size_value, s.size_unit)}
-              </button>
-            ))}
+                aria-pressed={option.key===currentPackKey}
+                title={otherVariant?`${label} · available in another brand or origin option`:label}
+                onClick={()=>choosePack(option)}
+                style={!isDense && packOptions.length <= 2 ? { padding: '6px 12px' } : undefined}
+              >{label}</button>;
+            })}
           </div>
 
           {preferredQuantity && <div className="muted" style={{fontSize:12,marginTop:6}}>
@@ -295,7 +308,7 @@ export function GroceryCard({
           </div>
           {isLowestSelected && (
             <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--green)', background: '#ECFDF5', padding: '2px 6px', borderRadius: 999, letterSpacing: '0.02em', textTransform: 'uppercase' }}>
-              Lowest
+              Lowest recently reported
             </span>
           )}
         </div>
@@ -303,9 +316,7 @@ export function GroceryCard({
           from <span style={{ color: '#55504A', fontWeight: 500 }}>{activeStore.name}</span>
         </div>
         {activeStore.listing_title && <div style={{fontSize:11,color:"var(--faint)",overflowWrap:"anywhere"}}>{activeStore.listing_title}</div>}
-        {!activeStore.inStock && (
-          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--red, #E22028)' }}>{activeStore.inStock===false?'Out of stock':'Stock unverified'}</div>
-        )}
+        <RecordedStockLabel store={activeStore}/>
       </div>
 
       <div style={{ minWidth: 0, width: '100%' }}>
@@ -419,7 +430,7 @@ export function GroceryCard({
                         fontSize: 15,
                         fontWeight: 700,
                         fontVariantNumeric: 'tabular-nums',
-                        ...(!s.inStock ? { textDecoration: 'line-through', color: 'var(--faint)' } : {})
+                        ...(storeStockStatus(s).recentOut ? { textDecoration: 'line-through', color: 'var(--faint)' } : {})
                       }}
                     >
                       {inr(s.price)}
@@ -452,7 +463,7 @@ export function GroceryCard({
                       style={{
                         fontSize: isTwoStores ? 14 : undefined,
                         fontVariantNumeric: 'tabular-nums',
-                        ...(!s.inStock ? { textDecoration: 'line-through', color: 'var(--faint)' } : {})
+                        ...(storeStockStatus(s).recentOut ? { textDecoration: 'line-through', color: 'var(--faint)' } : {})
                       }}
                     >
                       {inr(s.price)}
@@ -512,7 +523,7 @@ export function GroceryGridCard({
   const displayImage = activeStore.image_url || '';
   const storeCount = dynamicStores.length;
   const isSingleStore = storeCount === 1;
-  const isLowestSelected = storeCount > 1 && selectedStoreIndex === 0 && activeStore.inStock === true;
+  const isLowestSelected = storeCount > 1 && storeStockStatus(activeStore).recentIn && dynamicStores.filter(s=>storeStockStatus(s).recentIn).length>1 && dynamicStores.filter(s=>storeStockStatus(s).recentIn).every(s=>s.price>=activeStore.price);
   const hiddenStoreCount = storeCount > 4 && !showAllStores ? storeCount - 4 : 0;
   const visibleStores = showAllStores ? dynamicStores : dynamicStores.slice(0, 4);
 
@@ -576,7 +587,7 @@ export function GroceryGridCard({
             {displayVariant(variant)}
           </span>
           <span className="variant" aria-pressed="true" style={{ padding: '2px 9px', fontSize: 11.5 }}>
-            {formatNormalizedUnit(size.size_value, size.size_unit)}
+            {(size.displayLabel || formatNormalizedUnit(size.size_value, size.size_unit))}
           </span>
         </div>
       </div>
@@ -589,7 +600,7 @@ export function GroceryGridCard({
             </span>
             {isLowestSelected && (
               <span style={{ fontSize: 9.5, fontWeight: 700, color: 'var(--green)', background: '#ECFDF5', padding: '2px 5px', borderRadius: 999, textTransform: 'uppercase' }}>
-                Lowest
+                Lowest recently reported
               </span>
             )}
           </div>
@@ -597,7 +608,7 @@ export function GroceryGridCard({
             from <span style={{ color: '#55504A', fontWeight: 500 }}>{activeStore.name}</span>
           </div>
           {activeStore.listing_title && <div style={{fontSize:11,color:"var(--faint)",overflowWrap:"anywhere"}}>{activeStore.listing_title}</div>}
-          {activeStore.inStock!==true && <div style={{fontSize:11,color:'var(--red)'}}>{activeStore.inStock===false?'Out of stock':'Stock unverified'}</div>}
+          <RecordedStockLabel store={activeStore}/>
         </div>
         <div className="info info--violet" style={{ padding: '4px 8px', flexShrink: 0 }}>
           <b style={{ fontSize: 11.5, fontVariantNumeric: 'tabular-nums' }}>{formatUnitPrice(activeStore.price, size)}</b>
@@ -691,7 +702,7 @@ export function GroceryGridCard({
                     fontWeight: 700,
                     fontVariantNumeric: 'tabular-nums',
                     flexShrink: 0,
-                    ...(!s.inStock ? { textDecoration: 'line-through', color: 'var(--faint)' } : {})
+                    ...(storeStockStatus(s).recentOut ? { textDecoration: 'line-through', color: 'var(--faint)' } : {})
                   }}
                 >
                   {inr(s.price)}
@@ -733,15 +744,18 @@ export function GroceryGridCard({
   );
 }
 function makeBasketItem(store:GroceryStore,groupKey:string,title:string,variant:GroceryVariant,size:GrocerySize):CartItem|null {
+ if(store.importedOffer){const item=offerCartItem(store.importedOffer);return item?{...item,groupKey,productKey:groupKey}:null;}
  if(!uuid(store.id)||!priceFils(store.price))return null;
- return {id:store.id,productId:store.product_id,conceptId:store.concept_id,groupKey,productKey:variant.legacy_key||groupKey,title,variantLabel:variant.variant_label,sizeKey:size.sizeKey,sizeLabel:formatNormalizedUnit(size.size_value,size.size_unit),price:Number(store.price),storeName:store.name,storeUrl:safeUrl(store.url),listingTitle:store.listing_title,imageUrl:store.image_url||'',qty:1,inStock:store.inStock,lastSeenAt:store.last_seen_at};
+ return {id:store.id,productId:store.product_id,conceptId:store.concept_id,groupKey,productKey:variant.legacy_key||groupKey,title,variantLabel:variant.variant_label,sizeKey:size.sizeKey,sizeLabel:size.displayLabel||formatNormalizedUnit(size.size_value,size.size_unit),price:Number(store.price),storeName:store.name,storeUrl:safeUrl(store.url),listingTitle:store.listing_title,imageUrl:store.image_url||'',qty:1,inStock:store.inStock,recordedStock:store.reportedStock===undefined?store.inStock:store.reportedStock,lastSeenAt:store.last_seen_at};
 }
 function BasketControl({item}:{item:CartItem|null}) {
  const {items,addToCart,updateQty}=useCart();const qty=item?items.find(i=>i.id===item.id)?.qty||0:0;
- return qty>0&&item?<div className="row" style={{flex:1,justifyContent:'space-between',gap:3}}><button className="chip" aria-label="Remove one pack" onClick={()=>updateQty(item.id,-1)}>−</button><b aria-live="polite">{qty}</b><button className="chip" disabled={item.inStock!==true||!item.storeUrl||qty>=1000} aria-label="Add one pack" onClick={()=>addToCart(item)}>+</button></div>:<button className="btn btn--secondary" disabled={!item||item.inStock!==true||!item.storeUrl} onClick={()=>{if(item)addToCart(item);}} style={{flex:1,padding:'8px 0',fontSize:13}}>Add to Cart</button>;
+ return qty>0&&item?<div className="row" style={{flex:1,justifyContent:'space-between',gap:3}}><button className="chip" aria-label="Remove one pack" onClick={()=>updateQty(item.id,-1)}>−</button><b aria-live="polite">{qty}</b><button className="chip" disabled={!item.storeUrl||qty>=1000} aria-label="Add one pack" onClick={()=>addToCart(item)}>+</button></div>:<button className="btn btn--secondary" disabled={!item||!item.storeUrl} onClick={()=>{if(item)addToCart(item);}} style={{flex:1,padding:'8px 0',fontSize:13}}>Add to Cart</button>;
 }
-function BuyLink({store}:{store:GroceryStore}){const url=safeUrl(store.url);return store.inStock===true&&url?<a href={url} target="_blank" rel="noopener noreferrer" className="btn btn--primary" style={{flex:1,fontSize:13}}>Buy Now</a>:<button className="btn btn--secondary" disabled style={{flex:1,fontSize:12}}>{store.inStock!==true?'Unavailable':'No retailer link'}</button>;}
-function OfferFreshness({store}:{store:GroceryStore}){const stamp=store.last_seen_at?new Date(store.last_seen_at):null;const valid=stamp&&Number.isFinite(stamp.getTime());return <small className="muted" style={{fontSize:10,display:'block'}}> {valid?`Price checked ${stamp.toLocaleDateString('en-AE',{timeZone:'Asia/Dubai'})}`:'Price check date unavailable'} · Verify at retailer</small>;}
+function BuyLink({store}:{store:GroceryStore}){const url=safeUrl(store.url);return url?<a href={url} target="_blank" rel="noopener noreferrer" className="btn btn--primary" style={{flex:1,fontSize:13}}>{storeStockStatus(store).recentIn?'Buy Now':'View at retailer'}</a>:<button className="btn btn--secondary" disabled style={{flex:1,fontSize:12}}>{store.inStock!==true?'Unavailable':'No retailer link'}</button>;}
+function storeStockStatus(store:GroceryStore){const o=store.importedOffer;return stockStatus({stock:o?o.source_stock:store.reportedStock===undefined?store.inStock:store.reportedStock,date:o?o.observed_date:store.observedDate,preorder:o?.flags.includes('preorder')});}
+function RecordedStockLabel({store}:{store:GroceryStore}){const status=storeStockStatus(store);return <div style={{fontSize:11,fontWeight:600,color:status.tone==='in'?'var(--green)':status.tone==='out'?'#B42318':'#787574'}}>{status.label}</div>;}
+function OfferFreshness({store}:{store:GroceryStore}){const o=store.importedOffer;return <div className="muted" style={{fontSize:11}}>{o?.observed_date||store.observedDate?`Last recorded: ${o?.observed_date||store.observedDate}`:'Observation date unverified'}. Confirm current price and availability.{o?.shared_page&&<div>Choose the matching variant at the retailer.</div>}{store.id&&<PriceHistoryButton id={store.id}/>}</div>;}
 
 function OfferSavings({store,stores}:{store:GroceryStore;stores:GroceryStore[]}){
  if(!store.product_id||store.inStock!==true||!priceFils(store.price))return null;

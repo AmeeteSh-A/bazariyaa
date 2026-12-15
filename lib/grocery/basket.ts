@@ -16,6 +16,8 @@ export type CartItem = {
     conceptId?: string;
     groupKey?: string;
     inStock?: boolean | null;
+    recordedStock?: boolean | null;
+    preorder?: boolean;
     lastSeenAt?: string | null;
 };
 export const MAX_LINES = 50, MAX_PACKS = 1000;
@@ -68,7 +70,7 @@ export function readBasket(raw: unknown): CartItem[] {
             continue;
         if (!['productKey', 'sizeKey', 'title', 'variantLabel', 'sizeLabel', 'storeName', 'listingTitle'].every(k => typeof item[k] === 'string'))
             continue;
-        const clean: CartItem = { id: item.id.slice(0, 500), productKey: item.productKey, sizeKey: item.sizeKey, title: item.title, variantLabel: item.variantLabel, sizeLabel: item.sizeLabel, price: Number(item.price), storeName: item.storeName, storeUrl: safeUrl(item.storeUrl), listingTitle: item.listingTitle, imageUrl: safeUrl(item.imageUrl), qty: item.qty, productId: uuid(item.productId) ? item.productId : undefined, conceptId: uuid(item.conceptId) ? item.conceptId : undefined, groupKey: typeof item.groupKey === 'string' ? item.groupKey : undefined, inStock: typeof item.inStock === 'boolean' ? item.inStock : null, lastSeenAt: typeof item.lastSeenAt === 'string' ? item.lastSeenAt : null };
+        const clean: CartItem = { id: item.id.slice(0, 500), productKey: item.productKey, sizeKey: item.sizeKey, title: item.title, variantLabel: item.variantLabel, sizeLabel: item.sizeLabel, price: Number(item.price), storeName: item.storeName, storeUrl: safeUrl(item.storeUrl), listingTitle: item.listingTitle, imageUrl: safeUrl(item.imageUrl), qty: item.qty, productId: uuid(item.productId) ? item.productId : undefined, conceptId: uuid(item.conceptId) ? item.conceptId : undefined, groupKey: typeof item.groupKey === 'string' ? item.groupKey : undefined, inStock: typeof item.inStock === 'boolean' ? item.inStock : null, lastSeenAt: typeof item.lastSeenAt === 'string' ? item.lastSeenAt : null, recordedStock: typeof item.recordedStock === 'boolean' ? item.recordedStock : item.recordedStock===null?null:undefined, preorder: item.preorder===true };
         const index = out.findIndex(i => i.id === clean.id);
         if (index >= 0)
             out[index] = { ...clean, qty: Math.min(Number.MAX_SAFE_INTEGER, out[index].qty + clean.qty) };
