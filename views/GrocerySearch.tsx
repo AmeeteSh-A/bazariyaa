@@ -7,6 +7,7 @@ import { OfferHistoryDialog } from '@/components/OfferHistory';
 import { getSavedOfferNames } from '@/offer-actions';
 import { isBrowseId, offerHref } from '@/lib/grocery/offer-types';
 import { uuid } from '@/lib/grocery/basket';
+import { VendorImage } from '@/components/VendorImage';
 import { Modal } from '@/components/Modal';
 import { ChevronRight, ListIcon, PinIcon, UploadIcon, CheckIcon } from '@/components/Icons';
 import GroceryNavigation from '@/components/GroceryNavigation';
@@ -17,10 +18,13 @@ import type {
 } from '@/lib/grocery/navigation';
 
 import { useCart } from '@/components/Cart';
-import { processSmartList, extractTextFromImage } from '../actions';
+import { processSmartList, extractTextFromImage, optimizeBasket } from '../actions';
 import SearchBar from '@/components/SearchBar';
 import { formatNormalizedUnit, inr } from '@/utils/format';
-import { addItems, subtotal, type CartItem } from '@/lib/grocery/basket';
+import { addItems, subtotal, cartUnitPrice, type CartItem, type Plan } from '@/lib/grocery/basket';
+import type {ListMismatch} from '@/lib/grocery/list-fulfillment';
+import { shoppingPlanSummary } from '@/lib/grocery/cart-plan';
+import {PlanReview,planCaveat} from '@/components/PlanReview';
 import { pageNumbers } from '@/lib/grocery/pagination';
 
 type Sort = 'relevance' | 'price' | 'unit';
@@ -28,7 +32,8 @@ type Sort = 'relevance' | 'price' | 'unit';
 const SAMPLE_LIST = 'coconut 100g\napple 300g\nwatermelon 2kg\ncoriander 100g\n1 dozen eggs\nAmul butter 500g';
 export default function GrocerySearch({
   navigation,
-  activeNavigation,
+  activeNavigation: initialNavigation,
+  groupPaths = {},
   navigationError = '',
   searchResults,
   searchError = '',
@@ -36,6 +41,7 @@ export default function GrocerySearch({
 }: {
   navigation: BrowseNode[];
   activeNavigation: string;
+  groupPaths?: Record<string,string>;
   navigationError?: string;
 
   searchResults?: {
@@ -55,13 +61,14 @@ export default function GrocerySearch({
 
   const { items:cartItems,addMany, setCartOpen, wishes,toggleWish,recent,rememberProduct } = useCart();
 
-  const activeNavLabel = navigation.find(
-  node => node.id === activeNavigation
-)?.label;
   const q = (params.get('q') ?? '').toLowerCase();
   const isExactSearch = params.get('exact') === '1';
   const [expandKey,setExpandKey] = useState((params.get('expand') ?? '').toLowerCase());
   useEffect(()=>setExpandKey((params.get('expand')??'').toLowerCase()),[params]);
+
+  const activeNavigation=initialNavigation;
+  const sidebarPath=(expandKey&&groupPaths[expandKey])||initialNavigation;
+  const activeNavLabel=navigation.find(node=>node.id===activeNavigation)?.label;
 
   const [searchQuery, setSearchQuery] = useState(params.get('q') || '');
   const [activeBrand, setActiveBrand] = useState('All');
@@ -74,6 +81,12 @@ export default function GrocerySearch({
   const [isProcessingList, setIsProcessingList] = useState(false);
   const [isExtractingText, setIsExtractingText] = useState(false);
   const [listSummary, setListSummary] = useState<any[]>([]);
+  const [listFlex,setListFlex]=useState(true),[listExcess,setListExcess]=useState(false),[listSingle,setListSingle]=useState(false),[listSplit,setListSplit]=useState(false),[listBrandSub,setListBrandSub]=useState(true),[listUnconfirmed,setListUnconfirmed]=useState(true),[listFatChange,setListFatChange]=useState(false),[listFee,setListFee]=useState('');
+  const [listPlans,setListPlans]=useState<Plan[]>([]),[listPlan,setListPlan]=useState<Plan|null>(null),[listOptimizing,setListOptimizing]=useState(false);
+  const listOptRevision=useRef(0);
+  const resetListOptimization=()=>{listOptRevision.current++;setListPlans([]);setListPlan(null);setListOptimizing(false);};
+  useEffect(()=>{resetListOptimization();},[listSummary,listFlex,listExcess,listSingle,listSplit,listBrandSub,listUnconfirmed,listFatChange,listFee]);
+
   const [filterError,setFilterError]=useState('');
   const [listError,setListError]=useState('');
   const [showWishlist,setShowWishlist]=useState(false);
@@ -84,7 +97,7 @@ export default function GrocerySearch({
   const savedLabel=(key:string)=>savedNames[key]||searchResults?.sections?.find(p=>p.key===key)?.title||(isOfferKey(key)?'Saved retailer offer':key.split(':').slice(1).join(':')||key);
   const directOffer=params.get('offer');
   const listRequest=useRef(0);
-  const closeList=()=>{listRequest.current++;setIsProcessingList(false);setIsExtractingText(false);setModal(null);};
+  const closeList=()=>{resetListOptimization();listRequest.current++;setIsProcessingList(false);setIsExtractingText(false);setModal(null);};
 
   const [address, setAddress] = useState('Abu Dhabi');
   useEffect(()=>{try{const saved=localStorage.getItem('bazariyaa_emirate');if(saved&&['Abu Dhabi','Dubai','Sharjah','Ajman','Ras Al Khaimah','Fujairah','Umm Al Quwain'].includes(saved))setAddress(saved);}catch{}},[]);
@@ -97,7 +110,7 @@ export default function GrocerySearch({
     setActiveBrand(params.get('brand') || 'All');
     setActiveForm(params.get('form') || 'All');
     setActiveType(params.get('type') || 'All');
-    setSort((params.get('sort') as Sort) || (params.get('q') ? 'relevance' : 'price'));
+    setSort((searchResults?.interpreted?.filters?.sort as Sort) || (params.get('sort') as Sort) || (params.get('q') ? 'relevance' : 'price'));
     listRequest.current++;setIsProcessingList(false);setIsExtractingText(false);setModal(params.get('list') ? 'list' : null);
   }, [params]);
 
@@ -245,10 +258,24 @@ export default function GrocerySearch({
     }catch(err){if(token===listRequest.current)setListError(err instanceof Error?err.message:'Upload failed.');}
     finally{if(token===listRequest.current)setIsExtractingText(false);}
   };
-  const stagedItems:CartItem[]=listSummary.flatMap(item=>item.items||[]);
+  const originalListItems:CartItem[]=listSummary.flatMap(item=>item.items||[]);
+  const normalizedListItems=addItems([],originalListItems);
+  const validListTotals=normalizedListItems.reduce((n,i)=>n+i.qty,0)===originalListItems.reduce((n,i)=>n+i.qty,0);
+  const listEstimate=listFee.trim()===''?null:Number(listFee);
+  const selectedListSummary=listPlan&&validListTotals?shoppingPlanSummary(listPlan,normalizedListItems,listEstimate):null;
+  const stagedItems:CartItem[]=selectedListSummary?.rows||originalListItems;
+  async function optimizeList(fatOverride=listFatChange){
+    if(!validListTotals){setListError('List exceeds basket limits.');return;}
+    if(listEstimate!==null&&(!Number.isFinite(listEstimate)||listEstimate<0||listEstimate>1000)){setListError('Enter a delivery estimate from AED 0 to 1,000.');return;}
+    const token=++listOptRevision.current;setListOptimizing(true);setListError('');setListPlans([]);setListPlan(null);
+    try{const r=await optimizeBasket(normalizedListItems,{flexiblePacks:listFlex,allowExcess:listFlex&&listExcess,singleRetailer:listSingle,splitRequirement:!listSingle&&listSplit,allowBrandSubstitution:listBrandSub,shoppingIntent:true,allowUnconfirmed:listUnconfirmed,allowFatChange:fatOverride,deliveryEstimate:listEstimate});if(token!==listOptRevision.current)return;if(r.error||!('options' in r) || !r.options?.length){setListError(r.error||'No verified plan satisfies these preferences.');return;}setListPlans(r.options);}
+    catch{if(token===listOptRevision.current)setListError('Unable to optimize list. Your choices are unchanged.');}
+    finally{if(token===listOptRevision.current)setListOptimizing(false);}
+  }
+
   const unresolved=listSummary.filter(item=>item.choices?.length).length;
   const committed=useRef(false);
-  const commitList=()=>{if(committed.current||!stagedItems.length||unresolved)return;const next=addItems(cartItems,stagedItems);if(next.reduce((n,i)=>n+i.qty,0)!==cartItems.concat(stagedItems).reduce((n,i)=>n+i.qty,0)){setListError('Basket limit reached. Reduce quantities or split the list. Nothing was added.');return;}committed.current=true;addMany(stagedItems);setListSummary([]);setText('');setModal(null);setCartOpen(true);};
+  const commitList=()=>{if(committed.current||!stagedItems.length||unresolved)return;if(listPlan&&planCaveat(listPlan)&&!window.confirm('Accept the reviewed substitutions and unconfirmed offers? Confirm price, stock and quantity at the retailer.'))return;const next=addItems(cartItems,stagedItems);if(next.reduce((n,i)=>n+i.qty,0)!==cartItems.concat(stagedItems).reduce((n,i)=>n+i.qty,0)){setListError('Basket limit reached. Reduce quantities or split the list. Nothing was added.');return;}committed.current=true;addMany(stagedItems);setListSummary([]);setText('');setModal(null);setCartOpen(true);};
 
 
   return (
@@ -307,7 +334,7 @@ export default function GrocerySearch({
 ) : (
   <GroceryNavigation
     nodes={navigation}
-    activePath={activeNavigation}
+    activePath={sidebarPath}
     onNavigate={navigateCategory}
   />
 )}
@@ -397,8 +424,8 @@ export default function GrocerySearch({
   {' '}In stock only
 </label>
           </div>
-          {(preferredQuantity||typeof effectiveMax==='number')&&<div className="row" style={{gap:8,flexWrap:'wrap',marginBottom:12}}>
-            {preferredQuantity&&<span className="chip">Preferred pack: {formatNormalizedUnit(preferredQuantity.value,preferredQuantity.unit)}</span>}
+          {(preferredQuantity||typeof effectiveMax==='number'||searchResults?.interpreted?.filters?.quantity_min||searchResults?.interpreted?.filters?.retailer)&&<div className="row" style={{gap:8,flexWrap:'wrap',marginBottom:12}}>
+            {searchResults?.interpreted?.filters?.quantity_min&&<span className="chip">Pack range: {formatNormalizedUnit(searchResults.interpreted.filters.quantity_min,searchResults.interpreted.filters.quantity_unit)} – {formatNormalizedUnit(searchResults.interpreted.filters.quantity_max,searchResults.interpreted.filters.quantity_unit)}</span>}{searchResults?.interpreted?.filters?.retailer&&<span className="chip">Retailer: {searchResults.interpreted.filters.retailer}</span>}{preferredQuantity&&<span className="chip">Preferred pack: {formatNormalizedUnit(preferredQuantity.value,preferredQuantity.unit)}</span>}
             {typeof effectiveMax==='number'&&<span className="chip">Maximum price: AED {effectiveMax}</span>}
           </div>}
           {sort==='unit' &&!selectedUnit&&<p className="muted">Choose weight, volume or count to compare unit prices. Until then results use relevance order.</p>}
@@ -561,22 +588,21 @@ export default function GrocerySearch({
                     <div style={{ paddingLeft: 12 }}>{icon}</div>
                   </div>
 
+                  {!hasChoices&&item.items?.length>0&&<div className="row" style={{marginTop:8,gap:8}}><VendorImage src={item.items[0].imageUrl} alt={item.items[0].listingTitle} style={{width:40,height:40,objectFit:'contain'}}/><span style={{fontSize:12}}>{item.items[0].listingTitle} | {item.items[0].variantLabel||'Brand unknown'} · {inr(subtotal(item.items))}</span></div>}
                   {!hasChoices&&item.items?.length>0&&<button className="chip" onClick={()=>setListSummary(prev=>prev.map((row,i)=>i===idx?{...row,items:[],status:'miss',msg:'Item skipped.'}:row))}>Skip item</button>}
                   {hasChoices && (
                     <div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px dashed ${borderColor}`, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                      {item.choices.map((choice: any, cIdx: number) => (
-                        <button
-                          key={cIdx}
-                          onClick={() => {
-                            const newSummary = [...listSummary];
-                            newSummary[idx] = { ...item, items: choice.items, status: 'success', msg: `${choice.label} selected.`, choices: null };
-                            setListSummary(newSummary);
-                          }}
-                          style={{ flex: 1, padding: '8px 4px', background: 'var(--violet)', color: '#fff', border: 'none', borderRadius: 8, fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
-                        >
-                          {choice.label}
-                        </button>
-                      ))}
+                      {item.choices.map((choice: {label:string;items:CartItem[];mismatches?:ListMismatch[]}, cIdx: number) => {
+                        const offer=choice.items[0]; if(!offer)return null;
+                        const price=`${inr(subtotal(choice.items))} total · ${offer.qty} × ${inr(offer.price)} · ${cartUnitPrice(offer)}`;
+                        return <button key={offer.id+':'+cIdx} type="button" className="smart-list-choice" aria-label={`${offer.listingTitle} | ${offer.variantLabel||'Brand unknown'} · ${offer.storeName} · ${price}`} onClick={()=>setListSummary(prev=>prev.map((row,i)=>i===idx?{...row,items:choice.items,status:'success',msg:choice.mismatches?.length?'Selected with changes: '+choice.mismatches.map(m=>m.field+': '+m.actual+(m.detail?' ('+m.detail+')':'')).join('; '):'Product selected.',choices:null}:row))}>
+                          <VendorImage src={offer.imageUrl} alt={offer.listingTitle} style={{width:64,height:64,objectFit:'contain'}}/>
+                          <span className="smart-list-name">{offer.listingTitle} | {offer.variantLabel||'Brand unknown'}</span>
+                          <small>{offer.storeName} · {offer.qty} × {offer.sizeLabel}{offer.inStock!==true?' · stock unconfirmed':''}</small>
+                          {choice.mismatches?.map(m=><span key={m.field} style={{color:'var(--red, #E22028)',fontSize:11,whiteSpace:'normal',lineHeight:1.3}}>{m.field}: {m.actual}{m.detail?` (${m.detail})`:''} · requested {m.requested}</span>)}
+                          <span className="smart-list-price">{price}</span>
+                        </button>;
+                      })}
                       <button
                         onClick={() => {
                           const newSummary = [...listSummary];
@@ -593,6 +619,17 @@ export default function GrocerySearch({
               );
             })}
           </div>
+          {!unresolved&&originalListItems.length>0&&<section className="card" style={{padding:12,display:'grid',gap:8,marginTop:12}}><b>Compare selected list</b><p className="muted" style={{fontSize:12}}>Find equivalent shopping requirements across retailers. Review changes before adding. Skipped list entries stay skipped.</p>
+            <label><input type="checkbox" checked={listSingle} onChange={e=>setListSingle(e.target.checked)}/> Only one retailer</label>
+            {!listSingle&&<label><input type="checkbox" checked={listSplit} onChange={e=>setListSplit(e.target.checked)}/> Allow splitting a product across retailers</label>}
+            <label><input type="checkbox" checked={listFlex} onChange={e=>setListFlex(e.target.checked)}/> Allow different pack sizes</label>
+            <label><input type="checkbox" checked={listBrandSub} onChange={e=>setListBrandSub(e.target.checked)}/> Allow other brands of the same product type</label><label><input type="checkbox" checked={listUnconfirmed} onChange={e=>setListUnconfirmed(e.target.checked)}/> Include recorded offers with unconfirmed stock or listed fruit counts</label><label><input type="checkbox" checked={listFatChange} onChange={e=>setListFatChange(e.target.checked)}/> If needed, consider full-cream instead of low-fat milk (review required)</label>
+            {listFlex&&<label><input type="checkbox" checked={listExcess} onChange={e=>setListExcess(e.target.checked)}/> Allow extra quantity</label>}
+            <label>Estimated delivery per retailer (AED, optional)<input type="number" min={0} max={1000} step="0.01" value={listFee} onChange={e=>setListFee(e.target.value)} placeholder="Unknown"/></label>
+            <button className="chip" disabled={listOptimizing} onClick={()=>void optimizeList()}>{listOptimizing?'Checking catalog…':'Compare list options'}</button>
+            {(listError||listPlans.some(p=>p.missing.length>0))&&!listFatChange&&normalizedListItems.some(i=>/\blow[- ]fat\b.*\bmilk\b/i.test(i.listingTitle))&&<button className="chip" onClick={()=>{setListFatChange(true);setListError('Full-cream fallback enabled. Compare list options again to review.');}}>Consider full-cream milk if needed</button>}{listPlans.map(p=>{const summary=shoppingPlanSummary(p,normalizedListItems,listEstimate);return summary?<button key={p.id} className="chip" aria-pressed={listPlan?.id===p.id} style={{whiteSpace:'normal',textAlign:'left'}} onClick={()=>setListPlan(p)}>{p.label} · {inr(summary.products)} products · {summary.stores} retailers · {p.missing.length} kept{planCaveat(p)?' · '+planCaveat(p):''}{summary.total!==null?' · '+inr(summary.total)+' estimated total':''}<br/><small>{summary.products<subtotal(normalizedListItems)?`${inr(subtotal(normalizedListItems)-summary.products)} below original recorded product total`:summary.products===subtotal(normalizedListItems)?'Same recorded product total':`${inr(summary.products-subtotal(normalizedListItems))} above original recorded product total`}</small></button>:null;})}
+            {selectedListSummary&&<><b>Selected plan (review)</b>{listPlan&&<PlanReview plan={listPlan} original={normalizedListItems}/>} {selectedListSummary.rows.map(i=><p key={i.id} style={{fontSize:12}}>{i.listingTitle} · {i.storeName} · {i.qty} × {i.sizeLabel} · {inr(i.price*i.qty)}</p>)}<button className="chip" onClick={()=>setListPlan(null)}>Keep original selections</button></>}
+          </section>}
           <p style={{marginTop:12}}>{stagedItems.length} selected · {inr(subtotal(stagedItems))} (products only)</p>
           <p className="muted">{unresolved?`Choose or skip ${unresolved} unresolved entries.`:'Unavailable or skipped items will not be added.'}</p>
           {listError&&<p role="alert" style={{color:'var(--red)'}}>{listError}</p>}<button className="chip" onClick={()=>setModal('list')}>Edit list</button>

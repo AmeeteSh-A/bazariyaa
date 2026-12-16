@@ -17,6 +17,59 @@ const quantityPattern = new RegExp(`(?:^|\\s)(?:(${numberPattern})\\s*[x×]\\s*)
 export function normalizeText(text: string) {
   return text.normalize('NFKC').toLowerCase().replace(/\p{M}+/gu,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim().replace(/\s+/g,' ');
 }
+/** Shared, conservative English inflection for UI/list matching only.
+ * Database aliases and transliterations remain authoritative for search. */
+export function groceryWord(word:string){
+ if(word==='leaves')return 'leaf';
+ if(word==='loaves')return 'loaf';
+ if(word.length>4&&word.endsWith('ies'))return word.slice(0,-3)+'y';
+ if(word.length>4&&/(?:oes|ches|shes|xes|sses|zzes)$/.test(word))return word.slice(0,-2);
+ if(word.length>3&&word.endsWith('s')&&!word.endsWith('ss')&&!word.endsWith('us'))return word.slice(0,-1);
+ return word;
+}
+type EntityKind='retailer'|'brand';
+const unknownBrands=new Set(['unknown','generic','unbranded','no brand','na','n a','none','other']);
+function aliases(value:string,kind:EntityKind) {
+  const clean=normalizeText(value), stem=kind==='retailer'?normalizeText(value.replace(/\.(?:ae|com|net|org)(?:\.ae)?$/i,'')):clean;
+  return [...new Set([clean,stem,stem.replace(/ /g,'')])].filter(Boolean);
+}
+export function extractEntities(raw:string,retailers:string[],brands:string[],families:string[]) {
+  let text=normalizeText(raw);
+  const filters:GroceryFilters={};
+  const familyNames=new Set(families.map(x=>normalizeText(x).split(' ').sort().join(' ')));
+  const entries:{kind:EntityKind;value:string;alias:string}[]=[];
+  for(const [kind,values] of [['retailer',retailers],['brand',brands]] as const)
+    for(const value of values)if(kind!=='brand'||!unknownBrands.has(normalizeText(value)))
+      for(const alias of aliases(value,kind))entries.push({kind,value,alias});
+  // Prefer longer exact names, not substring matching or a speculative unknown brand.
+  entries.sort((a,b)=>b.alias.replace(/ /g,'').length-a.alias.replace(/ /g,'').length||Number(b.kind==='retailer')-Number(a.kind==='retailer')||b.alias.length-a.alias.length);
+  const matches=(e:{kind:EntityKind;alias:string},marker='')=>{
+    const literal=e.alias.replace(/ /g,' +');
+    const compact=e.kind==='retailer'&&e.alias.replace(/ /g,'').length>=4?Array.from(e.alias.replace(/ /g,'')).join(' *'):literal;
+    return new RegExp(`(?:^| )${marker?marker+' +':''}(?:${literal}|${compact})(?= |$)`);
+  };
+  for(const marked of [{kind:'retailer' as const,marker:'from'},{kind:'retailer' as const,marker:'retailer'},{kind:'brand' as const,marker:'brand'}]) {
+    for(const e of entries.filter(e=>e.kind===marked.kind)){
+      const pattern=matches(e,marked.marker);if(!pattern.test(text))continue;
+      if(filters[e.kind]&&filters[e.kind]!==e.value)return {text,filters,error:`Choose one ${e.kind} per search.`};
+      const span=text.match(pattern)![0].trim();
+      const same=entries.filter(x=>x.kind===e.kind&&span.match(matches(x,marked.marker))?.[0].trim()===span);
+      if(new Set(same.map(x=>x.value.toLowerCase().trim())).size>1)return {text,filters,error:`Ambiguous ${e.kind}; use its full catalogue name.`};
+      filters[e.kind]=e.value;text=text.replace(pattern,' ').trim().replace(/ +/g,' ');
+    }
+  }
+  for(const e of entries){
+    const pattern=matches(e);if(!pattern.test(text))continue;
+    if(e.kind==='brand'&&(familyNames.has(e.alias.split(' ').sort().join(' '))||e.alias.length<3||['fresh','organic','green','red','gold','low fat','full fat'].includes(e.alias)))continue;
+    // Ambiguous aliases are left as product terms; explicit markers can resolve retailer vs brand.
+    const span=text.match(pattern)![0].trim();
+    const same=entries.filter(x=>x.kind===e.kind&&span.match(matches(x))?.[0].trim()===span);
+    if(new Set(same.map(x=>x.value.toLowerCase().trim())).size>1)continue;
+    if(filters[e.kind]&&filters[e.kind]!==e.value)continue;
+    filters[e.kind]=e.value;text=text.replace(pattern,' ').trim().replace(/ +/g,' ');
+  }
+  return {text,filters};
+}
 function numberValue(raw: string) {
   return raw.trim().split(/\s+/).reduce((sum,part)=> {
     if (part.includes('/')) { const [n,d]=part.split('/').map(Number); return sum+n/d; }
@@ -25,25 +78,40 @@ function numberValue(raw: string) {
 }
 
 // Browse: explicit quantity is a preferred pack, not a hard filter. Lists: quantity is a fulfillment target.
-export function parseGroceryQuery(raw: string, mode: 'browse' | 'list' = 'browse'): ParsedGroceryQuery {
+export function parseGroceryQuery(raw: string, mode: 'browse' | 'list' = 'browse', retailers: string[] = [], brands: string[] = [], families: string[] = []): ParsedGroceryQuery {
   const original = raw.trim();
   const filters: GroceryFilters = {};
   if (original.length > 200) return { original, text:'', filters, error:'Search must be at most 200 characters.' };
   let text = original.toLowerCase().replace(/([\d])([½¼¾])/g,'$1 $2')
     .replace(/½/g,'1/2').replace(/¼/g,'1/4').replace(/¾/g,'3/4')
     .replace(/\bhalf\b/g,'1/2').replace(/\b(?:a|one)\s+dozen\b/g,'1 dozen').replace(/^dozen(?=\s|$)/g,'1 dozen');
-  const budget = text.match(/\b(?:under|below|up to|max(?:imum)?)\s*(?:aed\s*)?(\d+(?:\.\d+)?)\s*(?:aed\b)?/i);
-  if (budget) {
-    const n=Number(budget[1]);
-    if (!Number.isFinite(n)||n<=0) return {original,text:'',filters,error:'Enter a positive budget.'};
-    filters.max_price=n; text=text.replace(budget[0],' ');
+  text=text.replace(/\b\d{1,3}(?:,\d{3})+(?=\s*(?:kg|g|ml|l|pc|pcs)\b)/gi,m=>m.replace(/,/g,''));
+  if(mode==='browse' && /\b(?:cheapest|lowest price|least expensive)\b/i.test(text)){filters.sort='price';text=text.replace(/\b(?:cheapest|lowest price|least expensive)\b/gi,' ');}
+  if(/\b(?:non[ -]organic|not organic)\b/.test(text)&&/\borganic\b/.test(text.replace(/\b(?:non[ -]organic|not organic)\b/g,'')))return {original,text:'',filters,error:'Choose organic or non-organic, not both.'};
+  // Currency-qualified amounts and explicit ceilings are equivalent anywhere in the line.
+  const budgets = [...text.matchAll(/(?:\b(?:under|below|up to|max(?:imum)?)\s*(?:aed\s*)?(\d+(?:\.\d+)?)\s*(?:aed\b)?(?![\d.])|\baed\s*(\d+(?:\.\d+)?)(?![\d.])|\b(\d+(?:\.\d+)?)\s*aed\b)/gi)];
+  for(const budget of budgets) {
+    const n=Number(budget[1]||budget[2]||budget[3]);
+    if(!Number.isFinite(n)||n<=0)return {original,text:'',filters,error:'Enter a positive budget.'};
+    filters.max_price=Math.min(Number(filters.max_price??Infinity),n);
+    text=text.replace(budget[0],' ');
   }
   let quantity: Quantity | undefined;
   let packCount: number | undefined;
   let packQuantity: Quantity | undefined;
   if (/(?:^|\s)-\d/.test(text)) return {original,text:'',filters,error:'Quantity must be positive.'};
+  const rangePattern=new RegExp(`(?:^|\\s)(${numberPattern})\\s*(${unitPattern})?\\s*(?:[-–]|to)\\s*(${numberPattern})\\s*(${unitPattern})(?=\\s|$|[,;])`,'iu');
+  const range=text.match(rangePattern);
+  if(range){
+    if(mode==='list')return {original,text:'',filters,error:'Specify one exact total quantity for a list item.'};
+    const [u1,f1]=units[(range[2]||range[4]).toLowerCase()], [u2,f2]=units[range[4].toLowerCase()];
+    const lo=numberValue(range[1])*f1,hi=numberValue(range[3])*f2;
+    if(u1!==u2||!Number.isFinite(lo)||!Number.isFinite(hi)||lo<=0||hi<lo||hi>1000000||(u1==='pc'&&(!Number.isInteger(lo)||!Number.isInteger(hi))))return {original,text:'',filters,error:'Invalid quantity range.'};
+    filters.quantity_min=lo;filters.quantity_max=hi;filters.quantity_unit=u1;text=text.replace(range[0],' ');
+  }
   const m = text.match(quantityPattern);
   if (m) {
+    if(range)return {original,text:'',filters,error:'Specify one quantity range or preferred pack.'};
     const [unit,factor]=units[m[3].toLowerCase()];
     const value=(m[1]?numberValue(m[1]):1)*numberValue(m[2])*factor;
     if (!Number.isFinite(value)||value<=0||value>1000000||(unit==='pc'&&!Number.isInteger(value)))
@@ -70,6 +138,11 @@ export function parseGroceryQuery(raw: string, mode: 'browse' | 'list' = 'browse
       text=text.replace(packs[0],' ').replace(/^\s*of\s+/i,'');
     }
   }
+  // Resolve only catalogue-backed names, including joined/spaced domain aliases.
+  // Explicit "from" or "brand" disambiguates names that occur in both vocabularies.
+  const resolved=extractEntities(text,retailers,brands,families);
+  if(resolved.error)return {original,text:'',filters,error:resolved.error};
+  text=resolved.text; Object.assign(filters,resolved.filters);
   if (/\borganic\b/.test(text) && !/\b(?:non[ -]organic|not organic)\b/.test(text)) {
     filters.organic_required=true; text=text.replace(/\borganic(?:\s+only)?\b/g,' ').replace(/\bonly\s*$/,' ');
   }
@@ -89,11 +162,15 @@ export function correctedDisplay(parsed: ParsedGroceryQuery, corrected: string |
   if(!corrected) return null;
   // Reconstruct constraints removed by parsing so clicking the correction cannot drop them.
   const parts=[corrected];
+  if(parsed.filters.sort==='price') parts.unshift('Cheapest');
   if(parsed.filters.organic_required) parts.unshift('organic');
   if(parsed.filters.preferred_pack_pattern) parts.push(String(parsed.filters.preferred_pack_pattern));
   else if(parsed.packQuantity && parsed.packCount) parts.push(`${parsed.packCount} x ${parsed.packQuantity.value}${parsed.packQuantity.unit}`);
   else if(parsed.quantity) parts.push(`${parsed.quantity.value}${parsed.quantity.unit}`);
   else if(parsed.packCount) parts.push(`${parsed.packCount} packs`);
+  if(parsed.filters.quantity_min)parts.push(`${parsed.filters.quantity_min}${parsed.filters.quantity_unit}–${parsed.filters.quantity_max}${parsed.filters.quantity_unit}`);
+  if(parsed.filters.brand)parts.push(`brand ${parsed.filters.brand}`);
+  if(parsed.filters.retailer)parts.push(`from ${parsed.filters.retailer}`);
   if(parsed.filters.max_price) parts.push(`under AED ${parsed.filters.max_price}`);
   return parts.join(' ');
 }

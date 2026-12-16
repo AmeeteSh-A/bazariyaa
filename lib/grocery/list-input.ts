@@ -11,7 +11,7 @@ export function normalizeListLine(raw: string): {
     if (suffix)
         text = `${suffix[1]} ${suffix[2]} packs`;
     const bare = text.match(/^(\d+)\s+([\p{L}][\p{L}\s'-]*)$/u);
-    if (bare && !/^(?:kg|g|gm|ml|l|litres?|liters?|kilos?|kilograms?|grams?|pieces?|pcs?|dozens?|packs?|packets?|boxes?|bottles?|pouches?|tins?|cans?)\b/i.test(bare[2]))
+    if (bare && !/^(?:aed|kg|g|gm|ml|l|litres?|liters?|kilos?|kilograms?|grams?|pieces?|pcs?|dozens?|packs?|packets?|boxes?|bottles?|pouches?|tins?|cans?)\b/i.test(bare[2]))
         text = `${bare[2]} ${bare[1]} pc`;
     const eggs = text.match(/^(eggs?)\s*\((\d+)\)$/i);
     if (eggs)

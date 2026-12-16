@@ -2,9 +2,8 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { parseQuery } from "../../../lib/search/queryParser";
 import { inr } from "../../../utils/format";
-import { groupedRows,groupHref } from "@/lib/grocery/integrated-search";
+import { groupedRows,groupSuggestions,parseCatalogQuery } from "@/lib/grocery/integrated-search";
 
-import { parseGroceryQuery } from "@/lib/grocery/query";
 import { admit } from "@/lib/grocery/limits";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
@@ -41,13 +40,15 @@ export async function GET(request: Request) {
     }
 
     if (type === "grocery") {
-      const validation=parseGroceryQuery(trimmed);
+      const validation=await parseCatalogQuery(trimmed);
       if(validation.error) return NextResponse.json({error:validation.error},{status:400});
       const release=admit('grocery-autocomplete-fallback',240,12);
       if(!release)return NextResponse.json({error:'Grocery search busy. Retry shortly.'},{status:429,headers:{'Retry-After':'2'}});
       try {
       const data=await groupedRows(validation.text,validation.filters,false,0,12,true);
-      const mapped=data.groups.flatMap((g,idx)=>{const o=g.offers[0];return o?[{id:g.key,name:g.title,brand:o.display_brand,category:`${new Set(g.offers.map(r=>r.retailer)).size} retailer(s)`,price:o.price==null?'':inr(Number(o.price)),image:o.image_url||undefined,href:groupHref(g.key,o.offer_id),bucket:'exact',rank:idx+1}]:[];});
+      const suggestions=groupSuggestions(data.groups,Object.keys(validation.filters).length?trimmed:undefined);
+      const mapped=suggestions.map((s,idx)=>{const group=data.groups.find(g=>g.key===s.id);const listing=new URL(s.href,'https://local.invalid').searchParams.get('listing');const o=group?.offers.find(x=>x.offer_id===listing);
+      return {id:s.id,name:s.label,brand:o?.display_brand||'',category:`${new Set(group?.offers.map(r=>r.retailer)||[]).size} retailer(s)`,price:o?.price==null?'':inr(Number(o.price)),image:s.image||undefined,href:s.href,bucket:'exact',rank:idx+1};});
       return NextResponse.json({query:trimmed,normalized_query:trimmed,exact:mapped,similar:[],associated:[],meta:{total:data.total}});
       }finally{release();}
     }

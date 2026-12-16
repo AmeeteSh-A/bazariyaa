@@ -1,4 +1,4 @@
-import { normalizeText, parseGroceryQuery } from './query';
+import { normalizeText, parseGroceryQuery, groceryWord } from './query';
 
 export type BrowseRow = {
   department: string;
@@ -169,22 +169,7 @@ function navigationWords(value: string) {
   return normalizeText(value)
     .split(' ')
     .filter(Boolean)
-    .map(word => {
-      if (word.endsWith('ies')) {
-        return word.slice(0, -3) + 'y';
-      }
-
-      if (
-        word.length > 3 &&
-        word.endsWith('s') &&
-        !word.endsWith('ss') &&
-        !word.endsWith('us')
-      ) {
-        return word.slice(0, -1);
-      }
-
-      return word;
-    });
+    .map(groceryWord);
 }
 
 function unique(values: string[]) {
@@ -197,28 +182,18 @@ export function resolveBrowsePath(
   query: string,
   explicitPath: string,
   selectedType: string,
-  result: any
+  result: any,
+  expandedKey = ''
 ): string {
 
-  // A category clicked explicitly takes priority.
-  if (explicitPath) {
-    return nodes.some(n => n.id === explicitPath)
-      ? explicitPath
-      : '';
+  // An expanded product reflects its actual catalogue path, even under a
+  // broader category. Do not change the filter or issue another search.
+  for(const key of [expandedKey,selectedType]) {
+    if(!key)continue;
+    const path=groupBrowsePath(rows,key);
+    if(path&&(!explicitPath||path===explicitPath||path.startsWith(explicitPath+'|')))return path;
   }
-
-  // Autocomplete may already identify one product group.
-  if (selectedType) {
-    const paths = unique(
-      rows
-        .filter(r => r.group_key === selectedType)
-        .map(variantPath)
-    );
-
-    if (paths.length === 1) {
-      return paths[0];
-    }
-  }
+  if(explicitPath&&nodes.some(n=>n.id===explicitPath))return explicitPath;
 
   const effectiveQuery =
     result?.interpreted?.corrected_query || query;
@@ -227,7 +202,7 @@ export function resolveBrowsePath(
 
   if (parsed.error) return '';
 
-  const text = parsed.text;
+  const text = typeof result?.interpreted?.product_query==='string'?result.interpreted.product_query:parsed.text;
 
   if (!text) return '';
 
@@ -249,26 +224,25 @@ export function resolveBrowsePath(
     r => matchedKeys.has(r.group_key)
   );
 
-  if (!matchedRows.length) {
-    return '';
-  }
-
   const queryWords = navigationWords(text);
-  const normalizedQuery = queryWords.join(' ');
+  const normalizedQuery = [...queryWords].sort().join(' ');
+  const sameWords=(value:string)=>navigationWords(value).sort().join(' ')===normalizedQuery;
 
   // "Apple" or "Apples" should open the family.
   const exactFamilies = unique(
-    matchedRows
-      .filter(row =>
-        navigationWords(row.family).join(' ') ===
-        normalizedQuery
-      )
+    rows
+      .filter(row => sameWords(row.family))
       .map(familyPath)
   );
 
   if (exactFamilies.length === 1) {
     return exactFamilies[0];
   }
+
+  // An exact variety is preferred to a shared ancestor or a broad facet.
+  const literalVariants=unique(rows.filter(row=>sameWords(row.variant)).map(variantPath));
+  if(literalVariants.length===1)return literalVariants[0];
+  if(!matchedRows.length)return '';
 
   // "Gala apples" can identify "Royal Gala Apple".
   const exactVariants = unique(
@@ -302,4 +276,10 @@ export function resolveBrowsePath(
   );
 
   return roots.length === 1 ? roots[0] : '';
+}
+export function groupBrowsePath(rows:BrowseRow[], key:string) {
+  const paths=unique(rows.filter(r=>r.group_key.toLowerCase()===key.toLowerCase()).map(variantPath));
+  if(paths.length===1)return paths[0];
+  const families=unique(rows.filter(r=>r.group_key.toLowerCase()===key.toLowerCase()).map(familyPath));
+  return families.length===1?families[0]:'';
 }

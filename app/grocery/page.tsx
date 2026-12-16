@@ -12,6 +12,7 @@ import { exactFamilyPath, isFamilyPath } from '@/lib/grocery/discovery';
 import {
   buildBrowseNodes,
   resolveBrowsePath,
+  groupBrowsePath,
   type BrowseRow
 } from '@/lib/grocery/navigation';
 
@@ -36,15 +37,9 @@ export default async function Page({
   const q = get('q');
   const exact = get('exact') === '1';
 
-  const filters: GroceryFilters = {
-    sort: ['price', 'unit', 'relevance'].includes(
-      get('sort')
-    )
-      ? get('sort')
-      : q
-        ? 'relevance'
-        : 'price'
-  };
+  const filters: GroceryFilters = {};
+  if (['price','unit','relevance'].includes(get('sort'))) filters.sort=get('sort');
+  else if(!q) filters.sort='price';
 
   for (const key of [
     'category',
@@ -198,12 +193,12 @@ export default async function Page({
 
 
   const parsed = parseGroceryQuery(q);
-  const family = get('nav') || inferredFamily;
+  const family = get('nav') || activeNavigation;
   const hasConstraints = Object.keys(filters).some(k => !['nav','sort'].includes(k))
-    || Object.keys(parsed.filters).length > 0 || !!parsed.error;
+    || Object.keys(searchResults?.interpreted?.filters || parsed.filters).some(k=>!['nav','sort'].includes(k)) || !!parsed.error;
   const relatedFamily = !searchError && !exact && !hasConstraints
     && isFamilyPath(rows, family)
-    && (!q || exactFamilyPath(rows, q) === family)
+    && (!q || exactFamilyPath(rows, searchResults?.interpreted?.product_query || q) === family)
     ? family : '';
 
   return (
@@ -223,6 +218,7 @@ export default async function Page({
         <GrocerySearch
           navigation={navigation}
           activeNavigation={activeNavigation}
+          groupPaths={Object.fromEntries((searchResults.sections||[]).map((s:any)=>[String(s.key).toLowerCase(),groupBrowsePath(rows,String(s.key))]))}
           navigationError={navigationError}
           searchResults={searchResults}
           searchError={searchError}

@@ -257,7 +257,9 @@ button { cursor: pointer; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
+  width: auto;
+  min-width: 24px;
+  padding: 0 7px;
   height: 24px;
   border-radius: 999px;
   border: 1px solid var(--border);
@@ -393,3 +395,10 @@ button { cursor: pointer; }
     overflow-y: auto;
   }
 }
+/* Smart-list product choices: price on mouse hover or keyboard focus; visible on touch. */
+.smart-list-choice{position:relative;display:flex;flex-direction:column;align-items:center;gap:5px;text-align:center;width:calc(50% - 4px);min-width:0;padding:10px 6px;border:1px solid var(--divider);border-radius:9px;background:#fff;color:inherit;cursor:pointer;overflow-wrap:anywhere;}
+.smart-list-choice:hover,.smart-list-choice:focus-visible{border-color:var(--violet);outline:2px solid var(--violet);outline-offset:1px;}
+.smart-list-name{font-size:12px;font-weight:600;}.smart-list-choice small{font-size:10px;color:var(--faint);}
+.smart-list-price{font-size:11px;color:var(--violet);font-weight:700;visibility:hidden;}
+.smart-list-choice:hover .smart-list-price,.smart-list-choice:focus .smart-list-price{visibility:visible;}
+@media(hover:none){.smart-list-price{visibility:visible;}}

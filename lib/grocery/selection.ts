@@ -6,7 +6,7 @@ export function sortedPackSizes<T extends Size>(sizes:T[]):T[] {
   return [...sizes].sort((a,b)=>a.size_unit.localeCompare(b.size_unit)||Number(a.size_value)-Number(b.size_value));
 }
 export function sortedOffers<T extends Offer>(stores:T[]):T[] {
-  return [...stores].sort((a,b)=>Number(b.inStock===true)-Number(a.inStock===true)||Number(a.price)-Number(b.price)||String(a.id||a.name).localeCompare(String(b.id||b.name)));
+  return [...stores].sort((a,b)=>Number(b.inStock===true)-Number(a.inStock===true)||Number(a.inStock===false)-Number(b.inStock===false)||Number(a.price)-Number(b.price)||String(a.id||a.name).localeCompare(String(b.id||b.name)));
 }
 export function matchesPreferred(size:Size,offer:Offer,preferred?:PreferredQuantity|null,packPattern?:string|null) {
   if(!preferred||Number(size.size_value)!==preferred.value||size.size_unit!==preferred.unit) return false;
@@ -23,10 +23,10 @@ export function defaultSelection(variants:Variant[],preferredBrand?:string|null,
         const price=Number(offer.price);
         if(!Number.isFinite(price)||price<=0)return;
         const exact=matchesPreferred(size,offer,preferred,packPattern);
-        const rank=offer.inStock===true?(exact?0:1):(exact?2:3);
+        const rank=offer.inStock===true?(exact?0:2):offer.inStock===null?(exact?1:3):(exact?4:5);
         const cost=sort==='unit'&&unit?price/Number(size.size_value):price;
         if(rank<bestRank||(rank===bestRank&&cost<bestCost)){
-          bestRank=rank;bestCost=cost;best={variant:vi,size:si,store:oi,preferred:exact&&offer.inStock===true};
+          bestRank=rank;bestCost=cost;best={variant:vi,size:si,store:oi,preferred:exact&&offer.inStock!==false};
         }
       });
     });

@@ -7,11 +7,11 @@ type Selection = { variant: number; size: number; store: number; preferred: bool
 export type PackOption<T extends PackSize = PackSize> = { key: string; size: T; choices: { variant: number; size: number }[] };
 
 // Exact packs share a chip across brand/origin/form options, not a store list.
-// Uncertain sizes keep their own identity and cannot become exact quantities.
+// Uncertain sizes share only a display label, never a verified quantity.
 export function packOptionKey(size: PackSize): string {
   const n = Number(size.size_value);
   return n > 0 && Number.isFinite(n) && ['g','ml','pc'].includes(size.size_unit)
-    ? `exact:${n}:${size.size_unit}` : `unverified:${size.sizeKey}`;
+    ? `exact:${n}:${size.size_unit}` : `unverified:${(size.displayLabel||size.sizeKey).trim().toLowerCase()}`;
 }
 export function groupPackOptions<T extends PackSize>(variants: {sizes:T[]}[]): PackOption<T>[] {
   const options = new Map<string, PackOption<T>>();

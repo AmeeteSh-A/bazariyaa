@@ -1,13 +1,12 @@
 'use client';
 import { useState, type CSSProperties } from 'react';
-
-function ImageAttempt({src,alt,style}:{src:string;alt:string;style?:CSSProperties}) {
-  const [failed,setFailed]=useState(false);
-  if(!src || failed) return <span role="img" aria-label="Product image unavailable" className="emoji" style={style}>🛒</span>;
-  return <img src={src} alt={alt} loading="lazy" style={style} onError={()=>setFailed(true)}/>;
+function ImageAttempt({src,alt,style,reason}:{src:string;alt:string;style?:CSSProperties;reason:string}) {
+ const [failed,setFailed]=useState(false);
+ if(!src||failed){const message=failed?'Retailer image URL failed to load in this browser':reason;return <span role="img" aria-label={message} title={message} className="emoji" style={style}>🛒</span>;}
+ return <img src={src} alt={alt} loading="lazy" style={style} onError={()=>setFailed(true)}/>;
 }
 export function VendorImage({src,alt,style}:{src?:string|null;alt:string;style?:CSSProperties}) {
-  let safe='';
-  try { const u=new URL(src||''); if(['https:','http:'].includes(u.protocol)) safe=src||''; } catch { /* invalid/absent source */ }
-  return <ImageAttempt key={safe} src={safe} alt={alt} style={style}/>;
+ let safe='',reason='No retailer image URL supplied';
+ if(src?.trim()){reason='Invalid or unsupported retailer image URL';try{const u=new URL(src.trim());if(['https:','http:'].includes(u.protocol)&&!u.username&&!u.password){safe=src.trim();reason='';}}catch{/* invalid source */}}
+ return <ImageAttempt key={safe+'|'+reason} src={safe} alt={alt} style={style} reason={reason}/>;
 }

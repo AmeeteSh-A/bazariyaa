@@ -72,16 +72,15 @@ export default function GroceryDiscoverySearchBar({placeholder,initialValue='',s
     const timer=setTimeout(async()=>{
       try {
         let discovered=false;
-        try {
-          const response=await fetch(`/api/grocery/discovery?q=${encodeURIComponent(q)}`,{signal:controller.signal,cache:'no-store'});
-          if(response.ok){
-            const data=await response.json();
-            if(!data.fallback && Array.isArray(data.groups)) {
-              if(!controller.signal.aborted){setGroups(data.groups);setResolvedQuery(q);}
-              discovered=true;
-            }
-          }
-        }catch(err){if(controller.signal.aborted)throw err;}
+        const response=await fetch(`/api/grocery/discovery?q=${encodeURIComponent(q)}`,{signal:controller.signal,cache:'no-store'});
+        if(!response.ok)throw new Error('Discovery failed');
+        const data=await response.json();
+        if(!data.fallback && Array.isArray(data.groups)){
+          if(!controller.signal.aborted){setGroups(data.groups);setResolvedQuery(q);}
+          discovered=true;
+        }else if(data.fallback!==true){
+          throw new Error('Invalid discovery response');
+        }
         if(!discovered&&q) {
           const response=await fetch(`/api/search?q=${encodeURIComponent(q)}&type=grocery`,{signal:controller.signal,cache:'no-store'});
           if(!response.ok)throw new Error('Search failed');
@@ -90,7 +89,7 @@ export default function GroceryDiscoverySearchBar({placeholder,initialValue='',s
         }else if(!discovered&&!controller.signal.aborted){setResolvedQuery(q);}
       }catch(err){if(!controller.signal.aborted){setFailed(true);setResolvedQuery(q);}}
       finally{if(!controller.signal.aborted)setLoading(false);}
-    },q?200:0);
+    },q?300:0);
     return ()=>{clearTimeout(timer);controller.abort();};
   },[query,open,revision]);
 

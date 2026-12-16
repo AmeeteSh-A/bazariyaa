@@ -12,6 +12,10 @@ export type CartItem = {
     listingTitle: string;
     imageUrl: string;
     qty: number;
+    /** Planning-only evidence, never used for displayed unit price. */
+    planningPack?: {value:number;unit:string};
+    matchRank?: number;
+    matchNote?: string;
     productId?: string;
     conceptId?: string;
     groupKey?: string;
@@ -61,6 +65,11 @@ export function normalizePack(value: unknown, unit: unknown): {
     return Number.isFinite(n) && n > 0 && n <= 1e7 && ['g', 'ml', 'pc'].includes(u) ? { value: n, unit: u } : null;
 }
 export function parseSize(key: string) { const m = String(key).match(/^\s*(\d+(?:\.\d+)?)\s*([a-z]+)\s*$/i); return m ? normalizePack(m[1], m[2]) : null; }
+export function cartUnitPrice(item:Pick<CartItem,'sizeKey'|'price'>):string {
+ const pack=parseSize(item.sizeKey);if(!pack||!priceFils(item.price))return 'Unit price unavailable (unverified quantity)';
+ const amount=item.price/pack.value;
+ return amount<0.000001?`< AED 0.000001/${pack.unit}`:`AED ${amount.toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:6})}/${pack.unit}`;
+}
 export const subtotal = (items: CartItem[]) => items.reduce((sum, i) => sum + priceFils(i.price) * i.qty, 0) / 100;
 export function readBasket(raw: unknown): CartItem[] {
     const rows = Array.isArray(raw) ? raw : raw && typeof raw === 'object' && 'items' in raw && Array.isArray(raw.items) ? raw.items : [];
@@ -110,11 +119,18 @@ export type Requirement = {
     pack: ReturnType<typeof parseSize>;
     qty: number;
     offers: CartItem[];
+    quantityUnconfirmed?: boolean;
 };
 export type Preferences = {
     flexiblePacks: boolean;
     allowExcess: boolean;
     deliveryEstimate: number | null;
+    singleRetailer?: boolean;
+    splitRequirement?: boolean;
+    allowBrandSubstitution?: boolean;
+    allowUnconfirmed?: boolean;
+    allowFatChange?: boolean;
+    shoppingIntent?: boolean;
 };
 export type PlanLine = {
     requirementId: string;
@@ -123,6 +139,7 @@ export type PlanLine = {
     requested: number;
     supplied: number;
     unit: string;
+    quantityUnconfirmed?: boolean;
 };
 export type Plan = {
     id: string;
@@ -143,31 +160,35 @@ function gcd(a: number, b: number): number { while (b) {
     [a, b] = [b, a % b];
 } return a; }
 /** Solve quantity fulfillment at one retailer. Bounded integer DP, never silently overbuy. */
+const planPack=(o:CartItem)=>o.planningPack??parseSize(o.sizeKey);
+const eligibleStock=(o:CartItem,p:Preferences)=>!o.preorder&&o.recordedStock!==false&&o.inStock!==false&&(o.inStock===true||p.allowUnconfirmed===true);
+const lineRisk=(l:PlanLine)=>Math.max(0,...l.items.map(o=>(o.matchRank??0)*4+(o.inStock===true?0:1)+(o.planningPack?2:0)));
 export function fulfill(req: Requirement, offers: CartItem[], prefs: Preferences): PlanLine | null {
     if (!req.pack || req.qty < 1 || req.qty > MAX_PACKS)
         return null;
     const pack = req.pack, target = pack.value * req.qty;
-    const eligible = offers.filter(o => (pack.unit !== 'pc' || Number.isInteger(pack.value) || o.id === req.id) && o.inStock === true && priceFils(o.price) > 0 && safeUrl(o.storeUrl) && parseSize(o.sizeKey)?.unit === pack.unit);
+    const eligible = offers.filter(o => (prefs.flexiblePacks || planPack(o)?.value===pack.value) && (pack.unit !== 'pc' || Number.isInteger(pack.value) || o.id === req.id) && eligibleStock(o,prefs) && priceFils(o.price) > 0 && safeUrl(o.storeUrl) && planPack(o)?.unit === pack.unit);
     let best: {
         cost: number;
+        risk: number;
         supplied: number;
         items: CartItem[];
     } | null = null;
     const consider = (cost: number, supplied: number, items: CartItem[]) => { if (supplied + 1e-7 < target || (!prefs.allowExcess && Math.abs(supplied - target) > 1e-7))
-        return; if (!best || cost < best.cost || (cost === best.cost && supplied < best.supplied))
-        best = { cost, supplied, items }; };
+        return; const risk=Math.max(0,...items.map(o=>(o.matchRank??0)*4+(o.inStock===true?0:1)+(o.planningPack?2:0))); if (!best || risk<best.risk || (risk===best.risk&&(cost < best.cost || (cost === best.cost && supplied < best.supplied))))
+        best = { cost, risk, supplied, items }; };
     for (const o of eligible) {
-        const size = parseSize(o.sizeKey)!.value;
+        const size = planPack(o)!.value;
         if (!prefs.flexiblePacks && size !== pack.value)
             continue;
         const qty = Math.ceil(target / size - 1e-10);
         if (qty > 0 && qty <= MAX_PACKS)
             consider(priceFils(o.price) * qty, qty * size, [{ ...o, qty }]);
     }
-    if (prefs.flexiblePacks && eligible.length && (pack.unit !== 'pc' || Number.isInteger(pack.value))) {
+    if ((prefs.flexiblePacks || prefs.splitRequirement) && eligible.length && (pack.unit !== 'pc' || Number.isInteger(pack.value))) {
         // Work in thousandths of the base unit, then divide by the GCD to keep DP small.
         const scale = 1000;
-        const amounts = eligible.map(o => parseSize(o.sizeKey)!.value * scale);
+        const amounts = eligible.map(o => planPack(o)!.value * scale);
         const targetRaw = target * scale;
         if ([targetRaw, ...amounts].every(n => Number.isSafeInteger(n) && n > 0)) {
             const divisor = amounts.reduce(gcd, targetRaw);
@@ -215,20 +236,34 @@ export function fulfill(req: Requirement, offers: CartItem[], prefs: Preferences
     }
     const result = best as {
         cost: number;
+        risk: number;
         supplied: number;
         items: CartItem[];
     } | null;
-    return result ? { requirementId: req.id, title: req.title, items: result.items, requested: target, supplied: result.supplied, unit: pack.unit } : null;
+    return result ? { requirementId: req.id, title: req.title, items: result.items, requested: target, supplied: result.supplied, unit: pack.unit, quantityUnconfirmed:req.quantityUnconfirmed } : null;
+}
+export function retailerCoverage(reqs:Requirement[],prefs:Preferences){
+ const stores=[...new Set(reqs.flatMap(r=>r.offers.map(o=>o.storeName)))];
+ return stores.map(store=>{const missing=reqs.filter(r=>!fulfill(r,r.offers.filter(o=>o.storeName===store),{...prefs,splitRequirement:false})).map(r=>r.title);return {store,matched:reqs.length-missing.length,missing};}).sort((a,b)=>b.matched-a.matched||a.store.localeCompare(b.store));
 }
 export function optimizeRequirements(reqs: Requirement[], prefs: Preferences): Plan[] {
     if (!reqs.length)
         return [];
     const stores = [...new Set(reqs.flatMap(r => r.offers.map(o => o.storeName)))].sort();
     const options = reqs.map(r => stores.map(store => fulfill(r, r.offers.filter(o => o.storeName === store), prefs)));
-    const exhaustive = stores.length <= 10;
+    const enumerate = stores.length <= 10;
+    // Bounded pack search and per-line allocation are not a global optimality proof.
+    const exhaustive = false;
+    let splitWork=0;
     const make = (allowed: number[]): Plan => {
         const lines: PlanLine[] = [], missing: Plan['missing'] = [];
-        reqs.forEach((r, i) => { const choices = allowed.map(j => options[i][j]).filter((x): x is PlanLine => !!x).sort((a, b) => subtotal(a.items) - subtotal(b.items) || a.supplied - b.supplied); if (choices[0])
+        reqs.forEach((r, i) => { const choices = allowed.map(j => options[i][j]).filter((x): x is PlanLine => !!x).sort((a, b) => lineRisk(a)-lineRisk(b)||subtotal(a.items) - subtotal(b.items) || a.supplied - b.supplied); if(prefs.splitRequirement && allowed.length>1 && splitWork<12000000){
+            const candidates=r.offers.filter(o=>allowed.some(j=>stores[j]===o.storeName));
+            // Conservative request-wide work budget, even for many retailer subsets.
+            const work=20000*Math.min(candidates.length,100);
+            if(splitWork+work<=12000000){splitWork+=work;const mixed=fulfill(r,candidates,prefs);if(mixed)choices.push(mixed);}
+            choices.sort((a,b)=>lineRisk(a)-lineRisk(b)||subtotal(a.items)-subtotal(b.items)||a.supplied-b.supplied);
+        } if (choices[0])
             lines.push(choices[0]);
         else
             missing.push({ id: r.id, title: r.title }); });
@@ -240,16 +275,19 @@ export function optimizeRequirements(reqs: Requirement[], prefs: Preferences): P
     };
     const all = stores.map((_, i) => i);
     const singles = all.map(i => make([i]));
-    const pool = [make(all), ...singles];
-    if (exhaustive)
+    const validTotals=(p:Plan)=>{const quantities=new Map<string,number>();for(const i of p.items)quantities.set(i.id,(quantities.get(i.id)||0)+i.qty);return quantities.size<=MAX_LINES&&[...quantities.values()].every(n=>n<=MAX_PACKS);};
+    const pool = prefs.singleRetailer ? singles.filter(p=>p.missing.length===0&&validTotals(p)) : [make(all), ...singles];
+    if (!prefs.singleRetailer && enumerate)
         for (let mask = 1; mask < (1 << stores.length); mask++) {
             if ((mask & (mask - 1)) === 0)
                 continue;
             pool.push(make(all.filter(i => mask & (1 << i))));
         }
     const rank = (a: Plan, b: Plan) => a.missing.length - b.missing.length;
-    const pick = (rows: Plan[], id: string, label: string, cmp: (a: Plan, b: Plan) => number) => { const p = rows.slice().sort((a, b) => rank(a, b) || cmp(a, b))[0]; return p && p.lines.length ? { ...p, id, label } : null; };
-    const out = [pick(pool, 'lowest', 'Lowest product subtotal', (a, b) => a.subtotal - b.subtotal || a.stores.length - b.stores.length), pick(pool, 'fewest', 'Fewest retailers', (a, b) => a.stores.length - b.stores.length || a.subtotal - b.subtotal), pick(singles, 'single', 'Single retailer', (a, b) => a.subtotal - b.subtotal)];
+    const risk=(p:Plan)=>p.lines.reduce((n,l)=>n+lineRisk(l),0);
+    const pick = (rows: Plan[], id: string, label: string, cmp: (a: Plan, b: Plan) => number) => { const p = rows.filter(validTotals).sort((a, b) => rank(a, b) || cmp(a, b))[0]; return p && p.lines.length ? { ...p, id, label } : null; };
+    if(prefs.singleRetailer){const p=pick(pool,'single','Single retailer — complete basket',(a,b)=>risk(a)-risk(b)||a.subtotal-b.subtotal);return p?[p]:[];}
+    const out = [pick(pool, 'lowest', 'Lowest recorded subtotal (preferred matches)', (a, b) => a.subtotal - b.subtotal || a.stores.length - b.stores.length), pick(pool, 'fewest', 'Fewest retailers', (a, b) => a.stores.length - b.stores.length || a.subtotal - b.subtotal), pick(singles.filter(p=>p.missing.length===0), 'single', 'Single retailer', (a, b) => a.subtotal - b.subtotal)];
     if (prefs.deliveryEstimate !== null)
         out.unshift(pick(pool, 'estimated', 'Lowest estimated total', (a, b) => (a.total ?? Infinity) - (b.total ?? Infinity) || a.stores.length - b.stores.length));
     return out.filter((p): p is Plan => p !== null);
