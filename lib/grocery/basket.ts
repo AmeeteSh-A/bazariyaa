@@ -66,7 +66,7 @@ export function normalizePack(value: unknown, unit: unknown): {
 }
 export function parseSize(key: string) { const m = String(key).match(/^\s*(\d+(?:\.\d+)?)\s*([a-z]+)\s*$/i); return m ? normalizePack(m[1], m[2]) : null; }
 export function cartUnitPrice(item:Pick<CartItem,'sizeKey'|'price'>):string {
- const pack=parseSize(item.sizeKey);if(!pack||!priceFils(item.price))return 'Unit price unavailable (unverified quantity)';
+ const pack=parseSize(item.sizeKey);if(!pack||!priceFils(item.price))return 'Unit price unavailable (size not exact)';
  const amount=item.price/pack.value;
  return amount<0.000001?`< AED 0.000001/${pack.unit}`:`AED ${amount.toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:6})}/${pack.unit}`;
 }

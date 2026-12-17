@@ -34,12 +34,12 @@ export function compatibleOffer(a:GroupedOffer,b:GroupedOffer,allowBrands=false)
 }
 export function currentOfferItem(o:GroupedOffer,qty:number):CartItem|null{
  const i=offerCartItem(o,qty);if(!i)return null;
- return {...i,groupKey:o.comparison_group||o.display_group,productKey:o.comparison_group||o.display_group,variantLabel:o.display_brand||o.brand||'',...(!exactOfferPack(o)?{sizeKey:'unknown',sizeLabel:i.sizeLabel.includes('unverified')?i.sizeLabel:i.sizeLabel+(o.quantity_kind==='exact'?' · unverified':'')}:{})};
+ return {...i,groupKey:o.comparison_group||o.display_group,productKey:o.comparison_group||o.display_group,variantLabel:o.display_brand||o.brand||'',...(!exactOfferPack(o)?{sizeKey:'unknown',sizeLabel:i.sizeLabel}:{})};
 }
 export function matchesSavedOffer(i:CartItem,o:GroupedOffer,next:CartItem){
  const same=(a:unknown,b:unknown)=>String(a??'').trim().toLowerCase()===String(b??'').trim().toLowerCase();
  const old=parseSize(i.sizeKey),actual=parseSize(next.sizeKey);
- const packOk=old&&actual?old.value===actual.value&&old.unit===actual.unit:!old&&!actual&&same(i.sizeLabel,next.sizeLabel);
+ const packOk=old&&actual?old.value===actual.value&&old.unit===actual.unit:!old&&!actual&&same(i.sizeLabel.replace(/\s*·\s*unverified$/i,''),next.sizeLabel);
  return !!packOk&&same(i.listingTitle,o.title)&&same(i.storeName,o.retailer)&&(!i.productId||i.productId===o.product_id)&&safeUrl(i.storeUrl)===next.storeUrl;
 }
 export function requirementsFromOffers(items:CartItem[],sources:GroupedOffer[],candidates:GroupedOffer[],prefs:Preferences):Requirement[]{
@@ -65,7 +65,7 @@ export function requirementsFromOffers(items:CartItem[],sources:GroupedOffer[],c
     offers.push({...item,matchRank:match.rank,matchNote:match.note,...(provisional?{planningPack:provisional}:{})});
    }
   }
-  if(opaque&&next)offers.push({...next,planningPack:opaque,matchRank:0,matchNote:"Keep original package; contents unverified"});
+  if(opaque&&next)offers.push({...next,planningPack:opaque,matchRank:0,matchNote:"Keep original package; exact contents unspecified"});
   return {id:i.id,title:i.listingTitle||i.title,pack,qty:i.qty,offers,quantityUnconfirmed:!existingPack&&!!(tentative||opaque)};
  });
 }

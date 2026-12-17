@@ -1,14 +1,14 @@
 import type {ParsedGroceryQuery} from './query';
 export type ListMismatch={field:'size'|'quantity'|'brand'|'retailer'|'price';requested:string;actual:string;detail?:string};
 const measurement=(value:number,unit:string)=>`${Number(value.toFixed(3))} ${unit}`;
-export function listFulfillment(parsed:ParsedGroceryQuery,offer:{quantity_min:number|null;quantity_unit:string|null;price:number|null;retailer:string;display_brand:string},trusted:boolean){
+export function listFulfillment(parsed:ParsedGroceryQuery,offer:{quantity_min:number|null;quantity_unit:string|null;price:number|null;retailer:string;display_brand:string},trusted:boolean,listedLabel?:string){
  const mismatches:ListMismatch[]=[];
  let qty=parsed.packCount??1, distance=0;
  const target=parsed.quantity,pack=Number(offer.quantity_min),known=trusted&&Number.isFinite(pack)&&pack>0&&!!offer.quantity_unit;
  if(target){
   if(!known||offer.quantity_unit!==target.unit){
    // No conversion between pieces, grams or litres; present a manual choice only.
-   mismatches.push({field:'quantity',requested:measurement(target.value,target.unit),actual:known?measurement(pack*qty,offer.quantity_unit!):'Unverified quantity'});
+   mismatches.push({field:'quantity',requested:measurement(target.value,target.unit),actual:known?measurement(pack*qty,offer.quantity_unit!):(listedLabel||'Size unspecified')});
    distance=Infinity;
   }else{
    if(!parsed.packCount){

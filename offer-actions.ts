@@ -41,7 +41,7 @@ export async function resolveUnifiedList(text:string):Promise<{lines?:{line:stri
       const primaryRank=listProductRank(effective,g.title,o,parsed.produceIntent);
       const intentRank=primaryRank??(alias?listProductRank(alias,g.title,o,parsed.produceIntent):null);if(intentRank===null)continue;
       if(stockStatus({stock:o.source_stock,date:o.observed_date,preorder:o.flags.includes('preorder')}).recentOut||!priceFils(o.price))continue;
-      const fulfillment=listFulfillment(parsed,o,exactOfferPack(o));
+      const fulfillment=listFulfillment(parsed,o,exactOfferPack(o),packLabel(o));
       const {qty,mismatches,distance,cost}=fulfillment;
       if(!Number.isSafeInteger(qty)||qty<1||qty>1000)continue;
       const item=currentOfferItem(o,qty);if(!item)continue;

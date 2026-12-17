@@ -13,7 +13,7 @@ async function groupedLookup(field:'offer_id'|'display_group'|'department',ids:s
  const db=serverSupabase();if(!db)throw Error('Database unavailable');
  const out:GroupedOffer[]=[];
  for(let i=0;i<ids.length;i+=30){for(let offset=0;;offset+=500){
-  const {data,error}=await db.from('grocery_grouped_offer_catalog').select('offer_id,retailer,sku_key,title,brand,category,category_filter,product_url,image_url,price,observed_date,source_stock,quantity_kind,quantity_min,quantity_max,quantity_unit,shared_page,flags,catalog_kind,product_id,concept_id,group_key,last_seen_at,organic_evidence,display_group,display_brand,display_form,display_origin,display_variety,display_variant,name_key,exact_pack,department,family').in(field,ids.slice(i,i+30)).order('offer_id').range(offset,offset+499);
+  const {data,error}=await db.from('grocery_grouped_offer_catalog').select('offer_id,retailer,sku_key,title,brand,category,category_filter,product_url,image_url,price,observed_date,source_stock,quantity_kind,quantity_min,quantity_max,quantity_unit,shared_page,flags,catalog_kind,product_id,concept_id,group_key,last_seen_at,organic_evidence,display_group,display_brand,display_form,display_origin,display_variety,display_variant,name_key,exact_pack,department,family,source_quantity_label,source_origin').in(field,ids.slice(i,i+30)).order('offer_id').range(offset,offset+499);
   if(error)throw Error(error.message);out.push(...(data||[]) as GroupedOffer[]);
   if(out.length>20000)throw Error('Too many candidate offers');if((data?.length||0)<500)break;
  }}return out;
@@ -34,9 +34,9 @@ export async function refreshBasket(items:CartItem[]){
  }catch(e){console.error('Basket refresh:',e);return {error:'Unable to verify recorded prices. Your basket has not changed.'};}finally{release();}
 }
 export async function optimizeBasket(items:CartItem[],preferences:Preferences={flexiblePacks:false,allowExcess:false,deliveryEstimate:null}){
- if(!validRequest(items))return {error:'Invalid basket. Use up to 50 product lines.'};
- if(!preferences||typeof preferences.flexiblePacks!=='boolean'||typeof preferences.allowExcess!=='boolean'||['singleRetailer','splitRequirement','allowBrandSubstitution','allowUnconfirmed','allowFatChange','shoppingIntent'].some(k=>{const v=preferences[k as keyof Preferences];return v!==undefined&&typeof v!=='boolean';})||(preferences.deliveryEstimate!==null&&(!Number.isFinite(preferences.deliveryEstimate)||preferences.deliveryEstimate<0||preferences.deliveryEstimate>1000)))return {error:'Invalid optimization preferences.'};
- const release=admit('basket-optimizer',60,6);if(!release)return {error:'Basket service busy. Retry shortly.'};
+ if(!validRequest(items))return {error:'Invalid basket. Use up to 50 product lines.',options:[],diagnostics:null};
+ if(!preferences||typeof preferences.flexiblePacks!=='boolean'||typeof preferences.allowExcess!=='boolean'||['singleRetailer','splitRequirement','allowBrandSubstitution','allowUnconfirmed','allowFatChange','shoppingIntent'].some(k=>{const v=preferences[k as keyof Preferences];return v!==undefined&&typeof v!=='boolean';})||(preferences.deliveryEstimate!==null&&(!Number.isFinite(preferences.deliveryEstimate)||preferences.deliveryEstimate<0||preferences.deliveryEstimate>1000)))return {error:'Invalid optimization preferences.',options:[],diagnostics:null};
+ const release=admit('basket-optimizer',60,6);if(!release)return {error:'Basket service busy. Retry shortly.',options:[],diagnostics:null};
  try{
   const sources=await groupedLookup('offer_id',validIds(items));
   const groupCandidates=await groupedLookup('display_group',[...new Set(sources.map(o=>o.display_group))]);
@@ -56,7 +56,7 @@ export async function optimizeBasket(items:CartItem[],preferences:Preferences={f
   const closest=coverage[0];
   const reason=preferences.singleRetailer?`No single retailer can fulfil all ${reqs.length} basket lines under your current comparison rules.${closest?` Closest: ${closest.store} (${closest.matched}/${reqs.length}); missing: ${closest.missing.slice(0,5).join(', ')}${closest.missing.length>5?'…':''}.`:''}  ${reqs.filter(r=>r.offers.some(o=>o.inStock===true)).length}/${reqs.length} lines have at least one recently reported in-stock compatible offer. ${reqs.filter(r=>r.offers.some(o=>o.recordedStock!==false&&o.inStock!==false&&!o.preorder)).length}/${reqs.length} have compatible recorded offers not explicitly out of stock. Try allowing different packs, other brands or recorded offers with unconfirmed stock. If no store covers all items, try multiple retailers. Your original basket is unchanged.`:'No compatible plan satisfies these preferences. Your original basket is unchanged.';
   return {options,diagnostics:{sources:sources.length,candidates:candidates.length,requirementsWithRecentOffers:reqs.filter(r=>r.offers.some(o=>o.inStock===true)).length,requirementsWithRecordedOffers:reqs.filter(r=>r.offers.some(o=>o.recordedStock!==false&&o.inStock!==false&&!o.preorder)).length,coverage},...(!options.length?{error:reason}:{})};
- }catch(e){console.error('Basket optimization:',e);return {error:'Could not optimize the basket. Your original items are unchanged.'};}finally{release();}
+ }catch(e){console.error('Basket optimization:',e);return {error:'Could not optimize the basket. Your original items are unchanged.',options:[],diagnostics:null};}finally{release();}
 }
 export async function basketAlternatives(item:CartItem){
  if(!validRequest([item])||!validIds([item]).length)return {error:'Re-add this older item from search to compare offers.'};

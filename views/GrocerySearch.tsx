@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { GroceryCard, GroceryGridCard, type PostgresGroceryProduct } from '@/components/GroceryCard';
+import { GroceryCard, type PostgresGroceryProduct } from '@/components/GroceryCard';
 import { OfferHistoryDialog } from '@/components/OfferHistory';
 import { getSavedOfferNames } from '@/offer-actions';
 import { isBrowseId, offerHref } from '@/lib/grocery/offer-types';
@@ -72,7 +72,6 @@ export default function GrocerySearch({
 
   const [searchQuery, setSearchQuery] = useState(params.get('q') || '');
   const [activeBrand, setActiveBrand] = useState('All');
-  const [activeForm, setActiveForm] = useState('All');
   const [activeType, setActiveType] = useState('All');
   const [sort, setSort] = useState<Sort>(q ? 'relevance' : 'price');
   const [modal, setModal] = useState<'list' | 'location' | 'summary' | null>(null);
@@ -108,7 +107,6 @@ export default function GrocerySearch({
   useEffect(() => {
     setSearchQuery(params.get('q') || '');
     setActiveBrand(params.get('brand') || 'All');
-    setActiveForm(params.get('form') || 'All');
     setActiveType(params.get('type') || 'All');
     setSort((searchResults?.interpreted?.filters?.sort as Sort) || (params.get('sort') as Sort) || (params.get('q') ? 'relevance' : 'price'));
     listRequest.current++;setIsProcessingList(false);setIsExtractingText(false);setModal(params.get('list') ? 'list' : null);
@@ -185,53 +183,6 @@ export default function GrocerySearch({
     );
   }, [expandKey, sections]);
 
-  const expandedCards = useMemo(() => {
-    if (!expandedSection) return [];
-    const items: Array<{
-      id: string;
-      variant: any;
-      size: any;
-      minPrice: number;
-      minUnitPrice: number;
-    }> = [];
-
-    const variants = expandedSection.variants || [];
-
-    for (const v of variants) {
-      const sortedSizes = [...(v.sizes || [])].sort((a: any, b: any) => {
-        const getNorm = (s: any) => {
-          const u = String(s.size_unit || '').toLowerCase();
-          if (['kg', 'kilo', 'l', 'liter', 'litre'].includes(u)) return s.size_value * 1000;
-          if (u === 'dozen') return s.size_value * 12;
-          return s.size_value;
-        };
-        return getNorm(a) - getNorm(b);
-      });
-
-      for (const s of sortedSizes) {
-        const sortedStores = [...(s.stores || [])].sort((a: any, b: any) => Number(b.inStock === true) - Number(a.inStock === true) || a.price - b.price);
-        if (sortedStores.length === 0) continue;
-        const minPrice = sortedStores[0].inStock === true ? Number(sortedStores[0].price) : Infinity;
-        const minUnitPrice = s.size_value > 0 ? minPrice / s.size_value : Infinity;
-        items.push({
-          id: `${expandedSection.key}-${v.variant}-${v.brand}-${v.form}-${v.is_organic}-${v.origin}-${v.variety}-${s.sizeKey}`,
-          variant: v,
-          size: { ...s, stores: sortedStores },
-          minPrice,
-          minUnitPrice
-        });
-      }
-    }
-
-    if (sort === 'price') {
-      return items.sort((a, b) => a.minPrice - b.minPrice);
-    }
-    if (sort === 'unit' && selectedUnit) {
-      return items.sort((a, b) => a.minUnitPrice - b.minUnitPrice);
-    }
-    return items;
-  }, [expandedSection, activeBrand, activeForm, sort, selectedUnit]);
-
   const submitList = async (t: string) => {
     if (!t.trim()||isProcessingList) return;
     const token=++listRequest.current;committed.current=false;setIsProcessingList(true);setListError('');setListSummary([]);
@@ -268,7 +219,7 @@ export default function GrocerySearch({
     if(!validListTotals){setListError('List exceeds basket limits.');return;}
     if(listEstimate!==null&&(!Number.isFinite(listEstimate)||listEstimate<0||listEstimate>1000)){setListError('Enter a delivery estimate from AED 0 to 1,000.');return;}
     const token=++listOptRevision.current;setListOptimizing(true);setListError('');setListPlans([]);setListPlan(null);
-    try{const r=await optimizeBasket(normalizedListItems,{flexiblePacks:listFlex,allowExcess:listFlex&&listExcess,singleRetailer:listSingle,splitRequirement:!listSingle&&listSplit,allowBrandSubstitution:listBrandSub,shoppingIntent:true,allowUnconfirmed:listUnconfirmed,allowFatChange:fatOverride,deliveryEstimate:listEstimate});if(token!==listOptRevision.current)return;if(r.error||!('options' in r) || !r.options?.length){setListError(r.error||'No verified plan satisfies these preferences.');return;}setListPlans(r.options);}
+    try{const r=await optimizeBasket(normalizedListItems,{flexiblePacks:listFlex,allowExcess:listFlex&&listExcess,singleRetailer:listSingle,splitRequirement:!listSingle&&listSplit,allowBrandSubstitution:listBrandSub,shoppingIntent:true,allowUnconfirmed:listUnconfirmed,allowFatChange:fatOverride,deliveryEstimate:listEstimate});if(token!==listOptRevision.current)return;if(r.error||!r.options?.length){setListError(r.error||'No verified plan satisfies these preferences.');return;}setListPlans(r.options);}
     catch{if(token===listOptRevision.current)setListError('Unable to optimize list. Your choices are unchanged.');}
     finally{if(token===listOptRevision.current)setListOptimizing(false);}
   }
@@ -468,18 +419,8 @@ export default function GrocerySearch({
               {products.map((p:any)=>{
                 const open=expandedSection?.key===p.key;
                 return <div key={p.key} style={{display:'grid',gap:12,minWidth:0}}>
-                  <GroceryCard p={p} preferredBrand={activeBrand==='All'?null:activeBrand} sort={sort} unit={selectedUnit}
+                  <GroceryCard p={p} preferredBrand={activeBrand==='All'?(searchResults?.interpreted?.filters?.brand||null):activeBrand} preferredOrigin={params.get('origin')} sort={sort} unit={selectedUnit}
                     preferredQuantity={preferredQuantity} packPattern={packPattern} selectedListing={params.get('listing')||undefined} expanded={open} onExpand={handleExpandProduct}/>
-                  {open&&<section aria-label={`All ${p.title} options`} style={{padding:'12px 0 18px',minWidth:0}}>
-                    <div className="row" style={{justifyContent:'space-between',flexWrap:'wrap',marginBottom:12}}>
-                      <h3 className="h3" style={{fontSize:18,margin:0}}>All {p.title} options ({expandedCards.length})</h3>
-                      <button className="chip" onClick={()=>setExpandKey('')}>Collapse</button>
-                    </div>
-                    <div className="ggrid">
-                      {expandedCards.map(item=><GroceryGridCard key={item.id} productKey={item.variant.legacy_key||p.legacy_key||p.key}
-                        title={p.title} groupKey={p.key} selectedListing={params.get('listing')||undefined} fallbackImage={p.image_url} variant={item.variant} size={item.size}/>)}
-                    </div>
-                  </section>}
                 </div>;
               })}
             </div>

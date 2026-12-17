@@ -1,5 +1,5 @@
 """Read-only upstream extraction and local staging for Bazariyaa. Python 3.10+."""
-import argparse, collections, csv, datetime as dt, json, math, re, sys, hashlib, uuid
+import argparse, collections, csv, datetime as dt, json, math, re, sys, hashlib, uuid, html
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 from zoneinfo import ZoneInfo
@@ -11,7 +11,7 @@ UNITS={'g':('g',1),'grm':('g',1),'gm':('g',1),'gms':('g',1),'gram':('g',1),'gram
 U=r'(?:kilograms?|grams?|kgs?|grm|gms?|g|litres?|liters?|ltr|ml|l|pieces?|pcs?|dozen)'
 N=r'\d+(?:\.\d+)?'
 COUNTRY={'uae','holland','netherlands','india','china','thailand','ukraine','rwanda','france','spain','italy','australia','south africa','pakistan','egypt','kenya','morocco','turkey','iran','usa','united arab emirates','oman','jordan','brazil','new zealand','united states','united kingdom','saudi arabia'}
-PROJECTION={k:1 for k in 'website raw_price_text special_price product_url url name title product_name sku product_id id product_key brand country_of_origin origin currency current_price price regular_price msrp msrp_price original_price in_stock stock_status availability main_image images image product_image weight weight_unit size uom unit category categories category_url breadcrumbs attributes variants parsed_products last_scraped_date crawl_date updated_at parsed_at scraped_at scraped_date short_description description barcode variant_count has_variants shelf_life storage_info ingredients nutritional rating review_count tags'.split()}
+PROJECTION={k:1 for k in 'website raw_price_text special_price product_url url name title product_name sku product_id product_key brand country_of_origin origin currency current_price price regular_price msrp original_price in_stock stock_status main_image images image product_image weight weight_unit net_weight gross_weight size uom unit pack_size quantity_label selling_unit weight_text unit_text package_weight category categories category_url breadcrumbs attributes extra_attributes specifications variants parsed_products last_scraped_date crawl_date updated_at parsed_at scraped_at scraped_date short_description description barcode variant_count has_variants shelf_life storage_info ingredients nutritional rating review_count tags'.split()}
 # Exclude raw_response, not needed. Nested parsed arrays are preserved for validation.
 
 def txt(v):
@@ -62,13 +62,9 @@ def stock(d):
 
 def qparse(v, unit=None):
     s=txt(v).lower().replace('–','-').replace('—','-').replace('×','x')
-    if not s:return None
-    # English thousands separators: 1,500 g -> 1500 g. Reject ambiguous comma decimals
-    # instead of accidentally interpreting the suffix as an exact pack (e.g. 1,5 kg -> 5 kg).
-    comma_numbers=re.findall(r'(?<![\d,.])\d+(?:,\d+)+(?:\.\d+)?(?![\d,.])',s)
-    if any(not re.fullmatch(r'\d{1,3}(?:,\d{3})+(?:\.\d+)?',v) for v in comma_numbers):return None
-    s=re.sub(r'(?<![\d,.])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d,.])',lambda m:m[0].replace(',',''),s)
+    s=re.sub(r'\d+(?:,\d+)+',lambda m:m.group(0).replace(',','') if re.fullmatch(r'\d{1,3}(?:,\d{3})+',m.group(0)) else m.group(0),s)
     if re.search(r'\d,\d',s):return None
+    if not s:return None
     s=re.sub(r'\b(?:appr|approx)\.\s*(?=\d)','approx ',s)
     s=re.sub(rf'(?<=\d)\s*-\s*(?={U}\b)',' ',s)
     if re.fullmatch(N,s) and txt(unit).lower() in UNITS:s+=' '+txt(unit).lower()
@@ -76,25 +72,78 @@ def qparse(v, unit=None):
         base,f=UNITS[u]; a=float(a)*f;b=float(b)*f
         if not 0<a<=b or b>100000 or base=='pc' and (a%1 or b%1):return None
         return {'min':a,'max':b,'unit':base,'kind':typ,'label':txt(v)}
+    # The unit may appear on either side: 3 x 170g, 170g x 3 cans,
+    # 237mlx24 Pieces. Keep the total selling-pack amount when explicit.
+    m=re.search(rf'(?<![\d.])({N})\s*({U})\s*x\s*(\d+)(?![\d.])(?:\s*(?:pcs?|pieces?|cans?|bottles?|packs?))?\b',s)
+    if m:return make(float(m[1])*float(m[3]),float(m[1])*float(m[3]),m[2],'approx' if re.search(r'\bapprox|\babout|\baverage',s) else 'exact')
     m=re.search(rf'(?<![\d.])({N})\s*x\s*({N})\s*({U})\b',s)
-    if m:return make(float(m[1])*float(m[2]),float(m[1])*float(m[2]),m[3],'exact')
-    m=re.search(rf'(?<![\d.])({N})\s*({U})?\s*-\s*({N})\s*({U})\b',s)
-    if m and (not m[2] or UNITS[m[2]]==UNITS[m[4]]):return make(m[1],m[3],m[4],'range')
+    if m:return make(float(m[1])*float(m[2]),float(m[1])*float(m[2]),m[3],'approx' if re.search(r'\bapprox|\babout|\baverage',s) else 'exact')
+    m=re.search(rf'(?<![\d.])({N})\s*({U})?\s*(?:-|\bto\b)\s*({N})\s*({U})\b',s)
+    if m:
+        ua,ub=m[2] or m[4],m[4]
+        if UNITS[ua][0]!=UNITS[ub][0]:return None
+        low=float(m[1])*UNITS[ua][1]/UNITS[ub][1]
+        return make(low,m[3],ub,'range')
     # Don't interpret a trailing piece count as fixed when the input is a malformed range.
-    if re.search(r'\d\s*-\s*\d',s):return None
+    if re.search(r'\d\s*(?:-|to)\s*\d',s):return None
     m=re.search(rf'(?<![\d.])({N})\s*({U})\b',s)
     if m:
         typ='approx' if re.search(r'\bapprox|\babout|\baverage|\bvariable',s) else 'exact'
         return make(m[1],m[1],m[2],typ)
     return None
 
+# Read explicitly labelled package metadata, including case variations and
+# dictionary-shaped source fields. No number is inferred from barcodes/SKUs.
+def structured_fields(d):
+    pairs={}
+    for name in ('attributes','extra_attributes','specifications'):
+        obj=d.get(name)
+        if isinstance(obj,str):
+            try:obj=json.loads(obj)
+            except (ValueError,TypeError):continue
+        if isinstance(obj,dict):
+            for k,v in obj.items():pairs.setdefault(norm(k),v)
+        elif isinstance(obj,list):
+            for x in obj:
+                if isinstance(x,dict) and first(x.get('name'),x.get('key'),x.get('label')):
+                    pairs.setdefault(norm(first(x.get('name'),x.get('key'),x.get('label'))),first(x.get('value'),x.get('text')))
+    return pairs
+
+def field_quantity(value, fallback_unit=None):
+    if isinstance(value,dict):
+        return qparse(first(value.get('value'),value.get('amount'),value.get('text'),value.get('label')),first(value.get('unit'),value.get('uom'),fallback_unit))
+    return qparse(value,fallback_unit)
+
+def description_quantities(value):
+    """Only isolated or explicitly labelled selling-quantity lines.
+    Never scan arbitrary recipes, nutrition statements or promotional prose."""
+    if not isinstance(value,str) or len(value)>100000:return []
+    text=html.unescape(value)
+    text=re.sub(r'<(?:br\s*/?|/p|/div|/li|/tr|/h[1-6])\s*>','\n',text,flags=re.I)
+    text=re.sub(r'<[^>]*>',' ',text)
+    out=[]
+    prefix=r'(?:approx(?:imately)?\.?\s+)?(?:net\s+weight|pack(?:age)?\s+size|pack(?:age)?\s+weight|weight|pack\s+contents?|selling\s+size|quantity)\s*[:=]\s*'
+    amount=rf'(?:approx(?:imately)?\.?|appr\.?|about|average|~)?\s*{N}\s*(?:{U})?(?:\s*(?:x|×|-|–|—|to)\s*{N}\s*)?\s*(?:{U})\s*(?:\(?\s*(?:approx(?:imately)?\.?|about|average)\s*\)?)?(?:\s*(?:/|per)\s*(?:box|pack|tray|bag|carton|piece))?'
+    for line in text.splitlines():
+        line=' '.join(line.split()).strip(' .')
+        if not line or len(line)>160:continue
+        m=re.fullmatch(rf'(?P<prefix>{prefix})?(?P<quantity>{amount})',line,re.I)
+        if not m:continue
+        stated=m['quantity']
+        if m['prefix'] and re.search(r'approx',m['prefix'],re.I):stated='Approx '+stated
+        q=qparse(stated)
+        if q:out.append(q)
+    return out
+
 def quantity(d,title):
-    a=d.get('attributes') if isinstance(d.get('attributes'),dict) else {}
-    explicit=[qparse(x,d.get('uom') or d.get('weight_unit')) for x in (d.get('weight'),d.get('size'),a.get('Weight'),a.get('pack_size'),d.get('unit'))]
+    a=structured_fields(d)
+    unit=first(d.get('weight_unit'),d.get('uom'),a.get('weight unit'),a.get('unit'))
+    explicit=[field_quantity(x,unit) for x in (d.get('weight'),d.get('size'),d.get('net_weight'),d.get('package_weight'),d.get('pack_size'),d.get('quantity_label'),d.get('weight_text'),d.get('unit_text'),d.get('unit'),*(a.get(k) for k in ('weight','net weight','pack size','package size','package weight','selling size','quantity label')))]
+    description=[q for v in (d.get('short_description'),d.get('description')) for q in description_quantities(v)]
     named=qparse(title); raw=qparse(re.split(r'/',txt(d.get('raw_price_text')),maxsplit=1)[-1]) if '/' in txt(d.get('raw_price_text')) else None
     # A price per kg is an explicit selling unit, not an inferred weight.
     if not raw and re.search(r'/\s*(kg|g|ml|l|pc)\s*$',txt(d.get('raw_price_text')),re.I):raw=qparse('1 '+txt(d['raw_price_text']).split('/')[-1].strip())
-    candidates=[x for x in [named,raw,*explicit] if x]
+    candidates=[x for x in [named,raw,*explicit,*description] if x]
     if not candidates:return None,['unknown_quantity']
     # Prefer mass/volume over supplemental piece counts, but keep the conflict flagged.
     mass=[x for x in candidates if x['unit']!='pc']; use=mass or candidates
@@ -157,7 +206,7 @@ def offer(p,d,flags,source,snapshot=None):
     elif store and urlsplit(url).hostname.lower().removeprefix('www.') not in DOMAINS.get(store,set()):flags.append('unverified_retailer_domain')
     if not name:flags.append('missing_title')
     if not sku:flags.append('missing_sku')
-    a=d.get('attributes') if isinstance(d.get('attributes'),dict) else {}
+    a=structured_fields(d)
     price=number(first(d.get('current_price'),d.get('price'),d.get('special_price')))
     if d.get('special_price') is not None and d.get('current_price') is None:price=number(d['special_price']) or price
     regular=number(first(d.get('regular_price'),d.get('original_price'),d.get('msrp'),d.get('msrp_price')))
@@ -169,7 +218,7 @@ def offer(p,d,flags,source,snapshot=None):
     st=stock(d)
     if st is None:flags.append('unknown_or_conflicting_stock')
     q,qflags=quantity(d,name);flags.extend(qflags)
-    brand=txt(d.get('brand')); origin=txt(first(d.get('country_of_origin'),d.get('origin'),a.get('origin'),a.get('Origin'),a.get('country')))
+    brand=txt(d.get('brand')); origin=txt(first(d.get('country_of_origin'),d.get('origin'),a.get('origin'),a.get('country of origin'),a.get('country')))
     if brand.lower() in COUNTRY or brand and norm(brand)==norm(origin):
         if not origin and brand.lower() in COUNTRY:origin=brand
         brand='';flags.append('country_in_brand')

@@ -20,7 +20,7 @@ export function groupedSection(row:GroupedRow):PostgresGroceryProduct{
   if(!v){v={variant:{brand,variant:name,variant_label:[brand,name,form==='unknown'?'':form,origin,variety,o.organic_evidence?'Organic':''].filter(Boolean).filter((x,i,a)=>a.indexOf(x)===i).join(' · '),form,origin:origin||null,variety:variety||null,is_organic:!!o.organic_evidence,legacy_key:imported?undefined:name,sizes:[]},sizes:new Map()};variants.set(vk,v);}
   const exact=exactOfferPack(o);
   const value=exact?Number(o.quantity_min):0,unit=exact?o.quantity_unit!:'unknown';
-  const label=packLabel(o)+(o.quantity_kind==='exact'&&!exact?' · unverified':'');
+  const label=packLabel(o);
   // Display buckets only: uncertain offers stay individually identified and never gain a trusted quantity.
   const key=exact?`${value}${unit}`:`unknown:${label.toLowerCase()}`;
   let s=v.sizes.get(key);

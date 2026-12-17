@@ -1,0 +1,8 @@
+{
+  "rows": 5804,
+  "quantity_evidence_changed": 198,
+  "previously_unknown_now_parsed": 87,
+  "previously_unknown_without_quantity_conflict_flags": 83,
+  "new_conflict_detected": 177,
+  "previously_missing_origin": 1
+}
