@@ -4,7 +4,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { GroceryCard, type PostgresGroceryProduct } from '@/components/GroceryCard';
 import { OfferHistoryDialog } from '@/components/OfferHistory';
-import { getSavedOfferNames } from '@/offer-actions';
 import { isBrowseId, offerHref } from '@/lib/grocery/offer-types';
 import { uuid } from '@/lib/grocery/basket';
 import { VendorImage } from '@/components/VendorImage';
@@ -90,7 +89,14 @@ export default function GrocerySearch({
   const [listError,setListError]=useState('');
   const [showWishlist,setShowWishlist]=useState(false);
   const [savedNames,setSavedNames]=useState<Record<string,string>>({});
-  useEffect(()=>{let active=true;const ids=[...new Set([...wishes,...recent])].filter(k=>typeof k==='string').slice(0,500);if(ids.length)getSavedOfferNames(ids).then(names=>{if(active)setSavedNames(names);}).catch(()=>{});return ()=>{active=false;};},[wishes,recent]);
+  useEffect(()=>{
+    const controller=new AbortController();
+    const ids=[...new Set([...wishes,...recent])].filter(k=>typeof k==='string').slice(0,500);
+    if(ids.length)fetch('/api/grocery/saved-names',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids}),signal:controller.signal})
+      .then(async r=>{if(r.ok){const names=await r.json();if(!controller.signal.aborted)setSavedNames(prev=>({...prev,...names}));}})
+      .catch(()=>{});
+    return ()=>controller.abort();
+  },[wishes,recent]);
   const isOfferKey=(key:string):boolean=>isBrowseId(key)||(uuid(key)&&!!savedNames[key]);
   const savedHref=(key:string)=>'/grocery?'+new URLSearchParams({type:key,expand:key});
   const savedLabel=(key:string)=>savedNames[key]||searchResults?.sections?.find(p=>p.key===key)?.title||(isOfferKey(key)?'Saved retailer offer':key.split(':').slice(1).join(':')||key);

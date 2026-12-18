@@ -1,9 +1,12 @@
 'use client';
 
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { offerCartItem, type Offer } from '@/lib/grocery/offer-types';
-import { PriceHistoryButton } from './OfferHistory';
+import { PriceHistoryButton, OfferHistoryIcon } from './OfferHistory';
+import { OfferReportButton } from './OfferReportButton';
+import styles from './GroceryCard.module.css';
+import { displayStock, definedAttributes, orderCardOffers, retailerLogoKey, offerWindow, type CardSort } from '@/lib/grocery/card-display';
 import { stockStatus } from '@/lib/grocery/stock-status';
 import { inr, formatNormalizedUnit } from '@/utils/format';
 import { HeartIcon } from './Icons';
@@ -11,7 +14,7 @@ import { useCart, type CartItem } from './Cart';
 import { safeUrl, uuid, priceFils } from '@/lib/grocery/basket';
 import { VendorImage } from './VendorImage';
 import { sortedOffers, type PreferredQuantity } from '@/lib/grocery/selection';
-import { cardOffers, filterCardOffers, facetOptions, initialCardFilters, transitionCardFilters, facetLabel, sortCardOffers, remainingAttributes, matchPreferred, type CardFilters, type CardOffer, type Facet } from '@/lib/grocery/card-facets';
+import { cardOffers, filterCardOffers, facetOptions, initialCardFilters, transitionCardFilters, facetLabel, matchPreferred, type CardFilters, type CardOffer, type Facet } from '@/lib/grocery/card-facets';
 
 import { currentOfferItem } from '@/lib/grocery/comparison';
 import type { GroupedOffer } from '@/lib/grocery/grouped-shape';
@@ -102,6 +105,26 @@ function listedUnitPrice(o:CardOffer){
   return at(o.pack.min);
 }
 
+function readableUnitPrice(o:CardOffer){
+  const base=listedUnitPrice(o);
+  const unit=o.pack.unit;
+  if(base==='—'||(unit!=='g'&&unit!=='ml')||!o.pack.min||!o.pack.max)return base;
+  const label=unit==='g'?'kg':'L';
+  const rate=(q:number)=>'AED '+(o.offer.price*1000/q).toLocaleString('en-AE',{minimumFractionDigits:2,maximumFractionDigits:4})+'/'+label;
+  const human=o.pack.kind==='approx'?'Approx. '+rate(o.pack.min):o.pack.kind==='range'?rate(o.pack.max)+' – '+rate(o.pack.min):rate(o.pack.min);
+  return base+' · '+human;
+}
+function RetailerLogo({name}:{name:string}){
+  const key=retailerLogoKey(name);
+  const [failed,setFailed]=useState(false);
+  useEffect(()=>setFailed(false),[key]);
+  return key&&!failed?<img src={'/img/retailers/'+key+'.png'} alt="" className={styles.retailerLogo} loading="lazy" onError={()=>setFailed(true)}/>:null;
+}
+function CardStockLabel({store}:{store:GroceryStore}){
+  const stock=displayStock(store);
+  return <span style={{fontSize:11,fontWeight:600,color:stock===true?'var(--green)':stock===false?'#777':'var(--faint)'}}>{stock===true?'In stock':stock===false?'Out of stock':'Stock unknown'}</span>;
+}
+
 export function GroceryCard({
   p,
   preferredBrand,
@@ -134,31 +157,46 @@ export function GroceryCard({
   const [filterNotice,setFilterNotice]=useState('');
   const [selectedKey,setSelectedKey]=useState(selectedListing||'');
   const [hoveredKey,setHoveredKey]=useState<string|null>(null);
+  const [cardSort,setCardSort]=useState<CardSort>('relevance');
+  const [showMore,setShowMore]=useState(false);
+  const [storeCols,setStoreCols]=useState(2);
+  const retailerGrid=useRef<HTMLDivElement>(null);
   useEffect(()=>{
-    setFilters(initial);setFilterPriority(fields);setFilterNotice('');setSelectedKey(selectedListing||'');setHoveredKey(null);
+    const grid=retailerGrid.current;
+    if(!grid)return;
+    const measure=()=>setStoreCols(Math.min(3,Math.max(1,Math.floor((grid.clientWidth+6)/145))));
+    measure();
+    if(typeof ResizeObserver==='undefined'){window.addEventListener('resize',measure);return ()=>window.removeEventListener('resize',measure);}
+    const observer=new ResizeObserver(measure);observer.observe(grid);
+    return ()=>observer.disconnect();
+  },[p.key,offers.length]);
+  useEffect(()=>{
+    setFilters(initial);setFilterPriority(fields);setFilterNotice('');setSelectedKey(selectedListing||'');setHoveredKey(null);setShowMore(false);
   },[p.key,initial,selectedListing]);
-  const visibleOffers=useMemo(()=>sortCardOffers(filterCardOffers(offers,filters),sort,unit),[offers,filters,sort,unit]);
+  const visibleOffers=useMemo(()=>orderCardOffers(filterCardOffers(offers,filters),cardSort,sort,unit),[offers,filters,cardSort,sort,unit]);
   const active=visibleOffers.find(o=>o.key===selectedKey)||visibleOffers[0];
   // A new search may change the offered values before the reset effect runs.
   // Keep the card visible and let the effect reset its invalid filters.
   const actualFilters=active?filters:initial;
-  const current=active||sortCardOffers(filterCardOffers(offers,initial),sort,unit)[0];
+  const current=active||orderCardOffers(filterCardOffers(offers,initial),cardSort,sort,unit)[0];
   if(!current)return null;
-  const shown=active?visibleOffers:sortCardOffers(filterCardOffers(offers,initial),sort,unit);
+  const shown=active?visibleOffers:orderCardOffers(filterCardOffers(offers,initial),cardSort,sort,unit);
   const activeStore=current.offer,currentVariant=current.variant,currentSize=current.size;
   const dynamicStores=sortedOffers(currentSize.stores);
   const chooseFilter=(field:Facet,value:string)=>{
     const transition=transitionCardFilters(offers,actualFilters,field,value,filterPriority);
-    const matches=sortCardOffers(filterCardOffers(offers,transition.filters),sort,unit);
+    const matches=orderCardOffers(filterCardOffers(offers,transition.filters),cardSort,sort,unit);
     if(!matches.length)return;
-    const labels=(f:CardFilters)=>fields.filter(k=>f[k]).map(k=>facetLabel(offers,k,f[k])).join(' · ');
-    setFilterNotice(transition.cleared.length?`No products found for ${labels(transition.requested)}. Showing ${labels(transition.filters)||'all offers'} instead.`:'');
-    setFilters(transition.filters);setFilterPriority([field,...filterPriority.filter(k=>k!==field)]);setHoveredKey(null);
+    const labels=(f:CardFilters)=>fields.filter(k=>f[k]).map(k=>fieldLabel[k]+': '+facetLabel(offers,k,f[k])).join(' · ');
+    const cleared=transition.cleared.map(k=>fieldLabel[k]+' ('+facetLabel(offers,k,transition.requested[k])+')').join(', ');
+    setFilterNotice(transition.cleared.length?`No offers match ${labels(transition.requested)}. Cleared ${cleared}. Showing ${labels(transition.filters)||'all offers'} instead.`:'');
+    setFilters(transition.filters);setFilterPriority([field,...filterPriority.filter(k=>k!==field)]);setHoveredKey(null);setShowMore(false);
+    if(onExpand&&!expanded)onExpand(p);
     if(!matches.some(o=>o.key===current.key))setSelectedKey(matches[0].key);else setSelectedKey(current.key);
   };
   const displayImage=activeStore.image_url||'';
   const storeCount=shown.length;
-  const storeCols=Math.min(storeCount,3);
+  const windowed=offerWindow(shown,storeCols,showMore);
   const isDense=storeCount>3||offers.length>4;
   const sameMerchant=new Map<string,number>();
   const merchantChoice=(o:CardOffer)=>JSON.stringify([o.offer.name.toLowerCase(),o.values.brand,o.values.country,o.values.size]);
@@ -173,7 +211,7 @@ export function GroceryCard({
 
   return (
     <article
-      className="card card--hover gcard"
+      className={`card card--hover gcard ${styles.cardLayout}`}
       style={{
         alignItems: isDense ? 'start' : 'center',
         overflow: 'visible'
@@ -219,23 +257,7 @@ export function GroceryCard({
 
         <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column' }}>
           <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <h3 className="gcard__title" style={{ margin: 0 }}>{p.title}</h3>
-            {onExpand && (
-              <button
-                type="button"
-                className="gcard__expand-btn"
-                onClick={() => onExpand(p)}
-                title={`${expanded?"Collapse":"Compare"} ${p.title} options`}
-                aria-expanded={!!expanded}
-                aria-label={`${expanded?"Collapse":"Compare"} ${p.title} options`}
-              >
-                <svg style={{transform:expanded?"rotate(-90deg)":"rotate(90deg)"}} width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M5 12h14" />
-                  <path d="m12 5 7 7-7 7" />
-                </svg>
-                <span style={{fontSize:11,marginLeft:4}}>{expanded?"Collapse":"Compare offers"}</span>
-              </button>
-            )}
+            <h3 className="gcard__title" style={{ margin: 0 }}>{onExpand?<button type="button" onClick={()=>{if(!expanded)onExpand(p);}} style={{font:"inherit",color:"inherit",background:"none",border:0,padding:0,cursor:"pointer",textAlign:"left"}}>{p.title}</button>:p.title}</h3>
           </div>
           <div aria-label="Filter retailer offers" style={{display:'grid',gap:9,marginTop:10,minWidth:0}}>
             {fields.map(field=><div key={field} role="group" aria-label={fieldLabel[field]} style={{display:'grid',gap:4,minWidth:0}}>
@@ -264,8 +286,8 @@ export function GroceryCard({
             matchPreferred(current,preferredQuantity,packPattern) ? 'Requested pack selected' : `Requested ${formatNormalizedUnit(preferredQuantity.value,preferredQuantity.unit)} · viewing another pack`}
           </div>}
           <div className="row" style={{ marginTop: isDense ? 10 : 12 }}>
-            <div className="info info--violet tip" tabIndex={0}>
-              <b style={{ fontVariantNumeric: 'tabular-nums' }}>{listedUnitPrice(current)}</b>
+            <div className={`info info--violet tip ${styles.unitPrice}`} tabIndex={0}>
+              <b style={{ fontVariantNumeric: 'tabular-nums' }}>{readableUnitPrice(current)}</b>
               <span>Unit price</span>
             </div>
           </div>
@@ -287,47 +309,56 @@ export function GroceryCard({
           from <span style={{ color: '#55504A', fontWeight: 500 }}>{activeStore.name}</span>
         </div>
         {activeStore.listing_title && <div style={{fontSize:11,color:"var(--faint)",overflowWrap:"anywhere"}}>{activeStore.listing_title}</div>}
-        <div style={{fontSize:11,color:"var(--faint)",overflowWrap:"anywhere"}}>{[current.brand,current.country,current.pack.label].join(" · ")}</div><RecordedStockLabel store={activeStore}/>
+        <div style={{fontSize:11,color:"var(--faint)",overflowWrap:"anywhere"}}>{definedAttributes(current,{brand:"",country:"",size:""}).join(" · ")}</div><CardStockLabel store={activeStore}/>
       </div>
 
-      <div style={{minWidth:0,width:'100%',gridColumn:expanded?'1 / -1':undefined}}>
-        <div style={{fontSize:10,fontWeight:700,letterSpacing:'0.04em',color:'var(--green)',marginBottom:8}}>
-          {storeCount===1?'RETAILER OFFER':`${storeCount} RETAILER OFFERS`}
+      <div className={styles.retailers} style={{minWidth:0,width:'100%'}}>
+        <div className="row" style={{justifyContent:'space-between',gap:5,flexWrap:'wrap',marginBottom:8}}>
+          <span style={{fontSize:10,fontWeight:700,letterSpacing:'0.04em',color:'var(--green)'}}>{storeCount===1?'RETAILER OFFER':storeCount+' RETAILER OFFERS'}</span>
+          <label className={styles.sort}>Sort by: <select value={cardSort} onChange={e=>{setSelectedKey(current.key);setCardSort(e.target.value as CardSort);setShowMore(false);setHoveredKey(null);}}>
+            <option value="relevance">Relevance</option><option value="brand">Brand</option>
+            <option value="price-asc">Price (low to high)</option><option value="price-desc">Price (high to low)</option>
+            <option value="unit">Unit price (low to high)</option><option value="country">Country of origin</option>
+            <option value="size">Size</option><option value="retailer">Retailer</option>
+          </select></label>
         </div>
-        <div className="gcard__stores" style={{
-          display:'grid',gridTemplateColumns:expanded?'repeat(auto-fit,minmax(min(100%, 145px),1fr))':`repeat(${storeCols}, minmax(0, 1fr))`,
-          gap:6,alignItems:'stretch',overflow:'visible',width:'100%'
-        }}>
-          {shown.map(o=>{
-            const s=o.offer,brand=getStoreBrand(s.name),selected=o.key===current.key,hovered=hoveredKey===o.key;
-            const attrs=remainingAttributes(o,actualFilters);
-            const unitPrice=listedUnitPrice(o);
+        <div ref={retailerGrid} className={styles.retailerGrid} style={{gridTemplateColumns:`repeat(${storeCols}, minmax(0, 1fr))`}}>
+          {windowed.items.map(o=>{
+            const s=o.offer,selected=o.key===current.key,hovered=hoveredKey===o.key,isOut=displayStock(s)===false;
+            const attrs=definedAttributes(o,actualFilters);
+            const unitPrice=readableUnitPrice(o);
             return <button type="button" key={o.key} className={`store ${selected?'store--selected':''}`}
-              aria-pressed={selected} aria-label={`${s.name}, ${o.brand}, ${o.country}, ${o.pack.label}, ${inr(s.price)}, ${unitPrice==='—'?'Unit price unavailable':unitPrice}`}
-              title={s.listing_title} onClick={()=>setSelectedKey(o.key)}
+              aria-pressed={selected} aria-label={[s.name,...attrs,inr(s.price),unitPrice==='—'?'Unit price unavailable':unitPrice,isOut?'Out of stock':displayStock(s)===true?'In stock':'Stock unknown'].join(', ')}
+              title={[s.name,s.listing_title,...attrs].join(' · ')} onClick={()=>{setSelectedKey(o.key);if(onExpand&&!expanded)onExpand(p);}}
               onFocus={()=>setHoveredKey(o.key)} onBlur={()=>setHoveredKey(null)}
               onMouseEnter={()=>setHoveredKey(o.key)} onMouseLeave={()=>setHoveredKey(null)}
               style={{position:'relative',minWidth:0,width:'100%',boxSizing:'border-box',overflow:'visible',cursor:'pointer',
                 borderRadius:10,padding:'9px 6px',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:4,
-                border:selected?'2px solid var(--violet)':'1px solid var(--divider)',background:selected?'var(--violet-light)':'#fff',
-                boxShadow:hovered&&!selected?'0 2px 8px rgba(0,0,0,0.06)':undefined}}>
+                border:selected?'2px solid var(--violet)':'1px solid var(--divider)',background:isOut?'#f0f0f0':selected?'var(--violet-light, var(--violet-wash))':'#fff',
+                opacity:isOut ? .72 : 1,boxShadow:hovered&&!selected?'0 2px 8px rgba(0,0,0,0.06)':undefined}}>
               {hovered&&<span style={{position:'absolute',bottom:'calc(100% + 6px)',left:'50%',transform:'translateX(-50%)',
                 background:'#1F1D1A',color:'#fff',fontSize:11,fontWeight:600,padding:'4px 8px',borderRadius:6,
-                whiteSpace:'nowrap',pointerEvents:'none',zIndex:30}}>{unitPrice==='—'?'Unit price unavailable':unitPrice}</span>}
-              <span className="row" style={{gap:5,justifyContent:'center',alignItems:'center',minWidth:0,width:'100%'}}>
-                <span className="store__logo" style={{background:brand.bg,color:brand.color,flexShrink:0}}>{brand.logo}</span>
-                <span style={{fontSize:11.5,fontWeight:600,color:'#55504A',overflowWrap:'anywhere',minWidth:0}}>{s.name}</span>
+                width:'max-content',maxWidth:'min(260px,70vw)',whiteSpace:'normal',pointerEvents:'none',zIndex:30}}>{unitPrice==='—'?'Unit price unavailable':unitPrice}</span>}
+              <span className={styles.retailerName}>
+                <RetailerLogo name={s.name}/><span className={styles.retailerNameText}>{s.name}</span>
               </span>
-              {attrs.length>0&&<span style={{fontSize:11,color:'var(--faint)',width:'100%',overflowWrap:'anywhere',textAlign:'center'}}>{attrs.join(' · ')}</span>}
-              {(sameMerchant.get(merchantChoice(o))||0)>1&&<span style={{fontSize:10,color:'var(--faint)',overflowWrap:'anywhere'}}>{s.listing_title}</span>}
-              <span className="store__price" style={{fontVariantNumeric:'tabular-nums',...(storeStockStatus(s).recentOut?{textDecoration:'line-through',color:'var(--faint)'}:{})}}>{inr(s.price)}</span>
+              {attrs.length>0&&<span className={styles.retailerAttr} title={attrs.join(' · ')}>{attrs.join(' · ')}</span>}
+              {(sameMerchant.get(merchantChoice(o))||0)>1&&<span className={styles.retailerAttr} title={s.listing_title}>{s.listing_title}</span>}
+              <span className="store__price" style={{fontVariantNumeric:'tabular-nums',...(isOut?{textDecoration:'line-through',color:'var(--faint)'}:{})}}>{inr(s.price)}</span>
+              <CardStockLabel store={s}/>
             </button>;
           })}
+          {windowed.hasMore&&<button type="button" className={styles.more} aria-expanded={showMore} onClick={()=>setShowMore(v=>!v)}>{showMore?'Show less':`+${windowed.hidden} more`}{!showMore&&!windowed.items.some(o=>o.key===current.key)&&<small style={{display:'block'}}>Selected offer inside</small>}</button>}
         </div>
       </div>
 
-      <div style={{display:'grid',gap:6,minWidth:0,width:'100%',gridColumn:expanded?'1 / -1':undefined}}> 
-        <OfferFreshness store={activeStore}/>
+      <div style={{display:'grid',gap:6,minWidth:0,width:'100%'}}>
+        {activeStore.importedOffer?.shared_page&&<small className="muted">Choose the matching variant at the retailer.</small>}
+        <div className="row" style={{gap:6,justifyContent:'center',flexWrap:'wrap'}}>
+          {activeStore.id&&<OfferHistoryIcon key={`history:${activeStore.id}`} id={activeStore.id}/>}
+          <button type="button" className={'icon-btn'+(wished?' icon-btn--on':'')} aria-label={wished?'Remove from saved products':'Save product'} aria-pressed={wished} title={wished?'Remove from saved products':'Save product'} onClick={setWished}><HeartIcon size={18} filled={wished}/></button>
+          {activeStore.id&&<OfferReportButton key={`report:${activeStore.id}`} id={activeStore.id} title={activeStore.listing_title} retailer={activeStore.name}/>}
+        </div>
         {currentSize.size_unit!=='unknown'&&<OfferSavings store={activeStore} stores={dynamicStores}/>} 
         <div style={{ display: 'flex', gap: 8, flexWrap:'wrap', marginTop: isDense ? 10 : 12, width: '100%' }}>
           <BasketControl item={basketItem}/><BuyLink store={activeStore}/>

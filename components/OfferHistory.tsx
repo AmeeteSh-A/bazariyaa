@@ -1,10 +1,10 @@
 'use client';
-import { useEffect,useState } from 'react';
+import { useEffect,useState,useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Modal } from './Modal';
 import { VendorImage } from './VendorImage';
 import { useCart } from './Cart';
-import { getOfferHistory } from '@/offer-actions';
+import type { getOfferHistory } from '@/offer-actions';
 import { offerCartItem,packLabel,type HistoryPoint } from '@/lib/grocery/offer-types';
 import { stockStatus } from '@/lib/grocery/stock-status';
 import { safeUrl } from '@/lib/grocery/basket';
@@ -25,11 +25,21 @@ function History({points}:{points:HistoryPoint[]}){
  <details style={{marginTop:10}}><summary style={{cursor:'pointer',fontSize:13,fontWeight:600}}>Recorded observations</summary><div style={{maxHeight:200,overflowY:'auto',marginTop:8}}>{[...rows].reverse().map(p=><div key={p.observed_date} style={{display:'flex',justifyContent:'space-between',padding:'6px 0',borderBottom:'1px solid var(--divider)',fontSize:12}}><span>{p.observed_date}</span><b>{inr(Number(p.price))}</b></div>)}</div></details>
  <p className="muted" style={{fontSize:11,marginTop:10}}>Recorded observations only. Dates between observations are not verified.</p></section>;
 }
-export function OfferHistoryDialog({id,onClose}:{id:string;onClose:()=>void}){
- const [result,setResult]=useState<Awaited<ReturnType<typeof getOfferHistory>>|null>(null);
+type HistoryResult=Awaited<ReturnType<typeof getOfferHistory>>;
+async function loadOfferHistory(id:string,signal?:AbortSignal):Promise<HistoryResult>{
+ const r=await fetch('/api/grocery/offer-history?'+new URLSearchParams({id}),{signal,cache:'no-store'});
+ return await r.json();
+}
+export function OfferHistoryDialog({id,onClose,initialResult}:{id:string;onClose:()=>void;initialResult?:HistoryResult|null}){
+ const [result,setResult]=useState<HistoryResult|null>(initialResult||null);
  const [attempt,setAttempt]=useState(0);
  const {items,addToCart,setQty,wishes,toggleWish}=useCart();
- useEffect(()=>{let alive=true;setResult(null);getOfferHistory(id).then(r=>{if(alive)setResult(r);}).catch(()=>{if(alive)setResult({error:'Unable to load price history.'});});return ()=>{alive=false;};},[id,attempt]);
+ useEffect(()=>{
+ if(attempt===0&&initialResult&&!('error' in initialResult)){setResult(initialResult);return;}
+ const controller=new AbortController();setResult(null);
+ loadOfferHistory(id,controller.signal).then(r=>{if(!controller.signal.aborted)setResult(r);}).catch(()=>{if(!controller.signal.aborted)setResult({error:'Unable to load price history.'});});
+ return ()=>controller.abort();
+ },[id,attempt,initialResult]);
  const offer=result&&'offer' in result?result.offer:null, item=offer?offerCartItem(offer):null, qty=items.find(i=>i.id===id)?.qty||0;
  // A fixed dialog nested in a transformed .card--hover is not viewport-fixed.
  // Portal to body, outside the card's containing block and stacking context.
@@ -44,3 +54,40 @@ export function OfferHistoryDialog({id,onClose}:{id:string;onClose:()=>void}){
  </Modal></div>,document.body);
 }
 export function PriceHistoryButton({id}:{id:string}){const [open,setOpen]=useState(false);return <><button type="button" className="chip" style={{fontSize:11,marginTop:4}} onClick={e=>{e.stopPropagation();setOpen(true);}}>Price history</button>{open&&<OfferHistoryDialog key={id} id={id} onClose={()=>setOpen(false)}/>}</>;}
+
+// Scoped icon used on the main grocery card. Fetch only after deliberate hover
+// or keyboard focus; opening the modal reuses a successfully loaded preview.
+export function OfferHistoryIcon({id}:{id:string}){
+ const [open,setOpen]=useState(false),[preview,setPreview]=useState(false),[result,setResult]=useState<HistoryResult|null>(null);
+ const [above,setAbove]=useState(false);
+ const anchor=useRef<HTMLDivElement>(null);
+ const leave=useRef<ReturnType<typeof setTimeout>|null>(null);
+ const enter=()=>{
+   if(leave.current)clearTimeout(leave.current);
+   const rect=anchor.current?.getBoundingClientRect();
+   setAbove(!!rect&&window.innerHeight-rect.bottom<320&&rect.top>window.innerHeight-rect.bottom);
+   if(!open)setPreview(true);
+ };
+ const exit=()=>{if(leave.current)clearTimeout(leave.current);leave.current=setTimeout(()=>setPreview(false),120);};
+ useEffect(()=>()=>{if(leave.current)clearTimeout(leave.current);},[]);
+ useEffect(()=>{
+   if(!preview||open||result)return;
+   const controller=new AbortController();
+   const timer=setTimeout(()=>loadOfferHistory(id,controller.signal).then(r=>{if(!controller.signal.aborted)setResult(r);}).catch(()=>{if(!controller.signal.aborted)setResult({error:'Unable to load price history.'});}),250);
+   return ()=>{clearTimeout(timer);controller.abort();};
+ },[id,preview,open,result]);
+ return <>
+   <div ref={anchor} style={{position:'relative',display:'inline-flex'}} onMouseEnter={enter} onMouseLeave={exit}
+     onFocus={enter} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))exit();}}
+     onKeyDown={e=>{if(e.key==='Escape')setPreview(false);}}>
+     <button type="button" className="icon-btn" aria-label="Price history" title="Price history" aria-expanded={preview||open}
+       onClick={()=>{setPreview(false);setOpen(true);}}>
+       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 3v18h18M6 15l5-5 4 3 6-7"/></svg>
+     </button>
+     {preview&&!open&&<div style={{position:'absolute',right:0,...(above?{bottom:'100%'}:{top:'100%'}),width:'min(320px,calc(100vw - 32px))',maxHeight:'min(45vh,360px)',overflowY:'auto',zIndex:100,background:'#fff',border:'1px solid var(--border)',borderRadius:12,boxShadow:'0 8px 30px #0002',padding:8}}>
+       {!result?<p role="status" style={{padding:8,fontSize:12}}>Loading price history…</p>:'error' in result?<p style={{padding:8,fontSize:12}}>{result.error} Click to retry.</p>:<History points={result.history}/>}
+     </div>}
+   </div>
+   {open&&<OfferHistoryDialog id={id} initialResult={result} onClose={()=>{setOpen(false);setPreview(false);}}/>}
+ </>;
+}
