@@ -1,0 +1,157 @@
+/* In-flow filters retain the existing chips and card visual language. */
+.inlineFilters {
+  margin-bottom: 16px;
+  min-width: 0;
+}
+.inlineFilters:focus { outline: none; }
+.inlineCard {
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #e7e5e4);
+  border-radius: var(--r-card, 22px);
+  padding: 14px;
+  min-width: 0;
+}
+.controls {
+  display: flex;
+  gap: 9px 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+}
+.facet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.facet select { max-width: 100%; }
+.rangeForm { min-width: 0; max-width: 100%; }
+.rangeForm input {
+  padding: 7px 8px;
+  border: 1px solid var(--border, #e7e5e4);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+}
+.check {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+.check input { accent-color: var(--violet); }
+
+/* Directly above the existing grocery basket button (bottom: 32px, height: 64px). */
+.floatingFilters {
+  position: fixed;
+  right: 24px;
+  bottom: 108px;
+  z-index: 9900;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border: 1px solid var(--violet-border, #e0d8fb);
+  border-radius: 50%;
+  color: var(--violet);
+  background: var(--surface, #fff);
+  box-shadow: 0 8px 24px #0002;
+  transition: transform .2s ease, background .2s ease;
+}
+.floatingFilters:hover {
+  transform: translateY(-2px);
+  background: var(--violet-wash, #f2edff);
+}
+
+/* Modal top layer keeps filters above the sticky header and floating actions. */
+.drawer {
+  position: fixed;
+  inset: 12px 12px 12px auto;
+  margin: 0;
+  padding: 0;
+  width: min(444px, calc(100vw - 24px));
+  height: calc(100vh - 24px);
+  height: calc(100dvh - 24px);
+  max-width: none;
+  max-height: none;
+  min-width: 0;
+  border: 1px solid var(--border, #e7e5e4);
+  border-radius: var(--r-card, 22px);
+  color: var(--ink);
+  background: var(--surface, #fff);
+  box-shadow: -8px 12px 40px #0002;
+  overflow: hidden;
+  animation: slideIn .22s ease-out;
+}
+.drawer::backdrop { background: #17151c66; }
+@keyframes slideIn {
+  from { opacity: 0; transform: translateX(20px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.drawerInner {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.drawerHeader {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--divider);
+  flex: none;
+}
+.drawerBody {
+  display:flex;
+  flex-direction:column;
+  gap: 12px;
+  padding: 14px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.drawerGroup {
+  border: 1px solid var(--border);
+  border-radius: var(--r-tile, 14px);
+  padding: 12px;
+}
+.groupTitle {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0 0 10px;
+}
+.drawerControls {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 9px;
+  align-content: start;
+}
+.drawerControls .facet,
+.drawerControls .rangeForm {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-tile, 14px);
+}
+.drawerControls .facet { justify-content: space-between; }
+.drawerControls .facet select { max-width: 65%; }
+.drawerControls .rangeForm { flex-wrap: wrap; }
+.drawerControls .check {
+  padding: 8px 10px;
+  white-space: normal;
+}
+.drawerControls > button { justify-content: center; }
+.drawerFooter {
+  padding: 14px 18px;
+  border-top: 1px solid var(--divider);
+  flex: none;
+}
+@media(max-width: 480px) {
+  .inlineCard { padding: 10px; }
+  .drawer { inset: 8px 8px 8px auto; width: calc(100vw - 16px); height: calc(100dvh - 16px); }
+  .drawerBody { padding: 10px; }
+}

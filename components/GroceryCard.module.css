@@ -4,7 +4,7 @@
   min-width: 0;
 }
 .cardLayout:hover,.cardLayout:focus-within {z-index: 2;}
-.retailerGrid {display:grid;gap:6px;align-items:stretch;min-width:0;width:100%;}
+.retailerGrid {--offer-row-height:120px;display:grid;grid-auto-rows:var(--offer-row-height);gap:6px;align-items:stretch;min-width:0;width:100%;}
 .retailerName {display:flex;align-items:center;justify-content:center;gap:5px;width:100%;min-width:0;}
 .retailerNameText {font-size:11.5px;font-weight:600;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#55504a;}
 .retailerLogo {flex:0 0 24px;width:24px;height:20px;object-fit:contain;display:block;}
@@ -22,3 +22,24 @@
   .cardLayout:global(.gcard) {grid-template-columns:minmax(0,1fr);}
   .cardLayout :global(.gcard__product),.retailers {grid-column:auto;grid-row:auto;}
 }
+
+.categoryPath {font-size:10.5px;font-weight:500;color:var(--faint);line-height:1.4;max-width:140px;overflow-wrap:anywhere;text-align:center;padding:3px 4px;}
+
+.highlights {display:grid;gap:7px;margin-top:9px;min-width:0;}
+.highlight {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:100%;min-width:0;padding:7px 5px;border:1px solid;border-radius:10px;text-align:center;background:#fff;overflow-wrap:anywhere;}
+button.highlight {cursor:pointer;}
+button.highlight:focus-visible {outline:2px solid var(--violet);outline-offset:2px;}
+.highlightLabel {font-size:11px;font-weight:700;}
+.highlightQuantity {font-size:11px;color:var(--faint);line-height:1.25;}
+.highlightPrice {font-size:13px;font-weight:700;line-height:1.3;}
+.highlightUnit {font-size:10px;font-weight:700;line-height:1.35;}
+.cheapest {border-color:#a6cdb5;background:#fbfefc;}
+.cheapest .highlightLabel,.cheapest .highlightPrice {color:#287047;}
+.bestValue {border-color:#dcc38d;background:#fffcf5;}
+.bestValue .highlightLabel,.bestValue .highlightUnit {color:#946b19;}
+.bestValue .highlightPrice {color:var(--ink,#222);}
+@media(max-width:1180px){.highlights {grid-template-columns:repeat(2,minmax(0,1fr));}}
+
+.scrollOffers {overflow-y:auto;overflow-x:hidden;align-content:start;scrollbar-width:thin;scrollbar-color:var(--violet-border) transparent;scrollbar-gutter:stable;overscroll-behavior:auto;}
+.expandOffers {border:0;background:transparent;color:var(--violet);font-size:11px;font-weight:600;padding:4px 2px;cursor:pointer;text-align:center;}
+.expandOffers:hover {text-decoration:underline;}

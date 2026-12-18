@@ -6,6 +6,7 @@ import GrocerySearch from '@/views/GrocerySearch';
 
 import { searchIntegratedGroceries, groupedBrowseRows } from '@/lib/grocery/integrated-search';
 
+import {filterOverrides} from '@/lib/grocery/filter-state';
 import { parseGroceryQuery, type GroceryFilters } from '@/lib/grocery/query';
 import { exactFamilyPath, isFamilyPath } from '@/lib/grocery/discovery';
 
@@ -87,9 +88,17 @@ export default async function Page({
     filters.organic = true;
   }
 
-  if (get('stock') === '1') {
-    filters.in_stock = true;
+  if (get('stock') === '1'||get('stock') === '0') filters.available_only=get('stock')==='1';
+  if(get('organic')==='0')filters.organic=false;
+  for(const [param,key] of [['qmin','quantity_min'],['qmax','quantity_max'],['preferred','preferred_quantity']]){
+    const raw=get(param),n=Number(raw);if(raw&&Number.isFinite(n)&&n>0&&n<=1000000)filters[key]=n;
   }
+  for(const [param,key] of [['qunit','quantity_unit'],['punit','preferred_unit']]){
+    const value=get(param);if(['g','ml','pc'].includes(value))filters[key]=value;
+  }
+  const phrases=['non organic','lactose free','sugar free','gluten free','unsalted','full fat','low fat'];
+  if(phrases.includes(get('phrase')))filters.required_phrase=get('phrase');
+  const overrides=filterOverrides(get('overrides'));
 
   const offset = Math.floor(
     Math.min(
@@ -117,7 +126,7 @@ export default async function Page({
 
   const catalogPromise = groupedBrowseRows();
   const inferredFamily = '';
-  const primarySearch = () => searchIntegratedGroceries(q,{exact,filters,offset,limit:50,autocomplete:get('prefix')==='1'});
+  const primarySearch = () => searchIntegratedGroceries(q,{exact,filters,overrides,defaultAvailable:true,offset,limit:50,autocomplete:get('prefix')==='1'});
 
   const [catalog, results] = await Promise.allSettled([
     catalogPromise, primarySearch()
@@ -194,8 +203,8 @@ export default async function Page({
 
   const parsed = parseGroceryQuery(q);
   const family = get('nav') || activeNavigation;
-  const hasConstraints = Object.keys(filters).some(k => !['nav','sort'].includes(k))
-    || Object.keys(searchResults?.interpreted?.filters || parsed.filters).some(k=>!['nav','sort'].includes(k)) || !!parsed.error;
+  const hasConstraints = Object.keys(filters).some(k => !['nav','sort','available_only'].includes(k))
+    || Object.keys(searchResults?.interpreted?.filters || parsed.filters).some(k=>!['nav','sort','available_only'].includes(k)) || !!parsed.error;
   const relatedFamily = !searchError && !exact && !hasConstraints
     && isFamilyPath(rows, family)
     && (!q || exactFamilyPath(rows, searchResults?.interpreted?.product_query || q) === family)

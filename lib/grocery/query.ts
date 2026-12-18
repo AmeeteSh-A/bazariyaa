@@ -1,3 +1,4 @@
+import {parseBrowseBounds,extractBrowseOrigin} from './browse-language';
 export type Unit = 'g' | 'ml' | 'pc';
 export type Quantity = { value: number; unit: Unit };
 export type GroceryFilters = Record<string, string | number | boolean>;
@@ -33,7 +34,7 @@ function aliases(value:string,kind:EntityKind) {
   const clean=normalizeText(value), stem=kind==='retailer'?normalizeText(value.replace(/\.(?:ae|com|net|org)(?:\.ae)?$/i,'')):clean;
   return [...new Set([clean,stem,stem.replace(/ /g,'')])].filter(Boolean);
 }
-export function extractEntities(raw:string,retailers:string[],brands:string[],families:string[]) {
+export function extractEntities(raw:string,retailers:string[],brands:string[],families:string[],browse=false) {
   let text=normalizeText(raw);
   const filters:GroceryFilters={};
   const familyNames=new Set(families.map(x=>normalizeText(x).split(' ').sort().join(' ')));
@@ -48,7 +49,7 @@ export function extractEntities(raw:string,retailers:string[],brands:string[],fa
     const compact=e.kind==='retailer'&&e.alias.replace(/ /g,'').length>=4?Array.from(e.alias.replace(/ /g,'')).join(' *'):literal;
     return new RegExp(`(?:^| )${marker?marker+' +':''}(?:${literal}|${compact})(?= |$)`);
   };
-  for(const marked of [{kind:'retailer' as const,marker:'from'},{kind:'retailer' as const,marker:'retailer'},{kind:'brand' as const,marker:'brand'}]) {
+  for(const marked of [{kind:'retailer' as const,marker:'from'},{kind:'retailer' as const,marker:'retailer'},{kind:'brand' as const,marker:'brand'},...(browse?[{kind:'retailer' as const,marker:'sold by'},{kind:'retailer' as const,marker:'available at'},{kind:'retailer' as const,marker:'at'},{kind:'brand' as const,marker:'by'}]:[])]) {
     for(const e of entries.filter(e=>e.kind===marked.kind)){
       const pattern=matches(e,marked.marker);if(!pattern.test(text))continue;
       if(filters[e.kind]&&filters[e.kind]!==e.value)return {text,filters,error:`Choose one ${e.kind} per search.`};
@@ -88,6 +89,11 @@ export function parseGroceryQuery(raw: string, mode: 'browse' | 'list' = 'browse
   text=text.replace(/\b\d{1,3}(?:,\d{3})+(?=\s*(?:kg|g|ml|l|pc|pcs)\b)/gi,m=>m.replace(/,/g,''));
   if(mode==='browse' && /\b(?:cheapest|lowest price|least expensive)\b/i.test(text)){filters.sort='price';text=text.replace(/\b(?:cheapest|lowest price|least expensive)\b/gi,' ');}
   if(/\b(?:non[ -]organic|not organic)\b/.test(text)&&/\borganic\b/.test(text.replace(/\b(?:non[ -]organic|not organic)\b/g,'')))return {original,text:'',filters,error:'Choose organic or non-organic, not both.'};
+  if(mode==='browse'){
+    const bounds=parseBrowseBounds(text);
+    if(bounds.error)return {original,text:'',filters,error:bounds.error};
+    text=bounds.text;Object.assign(filters,bounds.filters);if(filters.unit&&filters.sort==='price')filters.sort='unit';
+  }
   // Currency-qualified amounts and explicit ceilings are equivalent anywhere in the line.
   const budgets = [...text.matchAll(/(?:\b(?:under|below|up to|max(?:imum)?)\s*(?:aed\s*)?(\d+(?:\.\d+)?)\s*(?:aed\b)?(?![\d.])|\baed\s*(\d+(?:\.\d+)?)(?![\d.])|\b(\d+(?:\.\d+)?)\s*aed\b)/gi)];
   for(const budget of budgets) {
@@ -111,7 +117,7 @@ export function parseGroceryQuery(raw: string, mode: 'browse' | 'list' = 'browse
   }
   const m = text.match(quantityPattern);
   if (m) {
-    if(range)return {original,text:'',filters,error:'Specify one quantity range or preferred pack.'};
+    if(range||filters.quantity_unit)return {original,text:'',filters,error:'Specify one quantity range or preferred pack.'};
     const [unit,factor]=units[m[3].toLowerCase()];
     const value=(m[1]?numberValue(m[1]):1)*numberValue(m[2])*factor;
     if (!Number.isFinite(value)||value<=0||value>1000000||(unit==='pc'&&!Number.isInteger(value)))
@@ -140,9 +146,18 @@ export function parseGroceryQuery(raw: string, mode: 'browse' | 'list' = 'browse
   }
   // Resolve only catalogue-backed names, including joined/spaced domain aliases.
   // Explicit "from" or "brand" disambiguates names that occur in both vocabularies.
-  const resolved=extractEntities(text,retailers,brands,families);
+  const resolved=extractEntities(text,retailers,brands,families,mode==='browse');
   if(resolved.error)return {original,text:'',filters,error:resolved.error};
   text=resolved.text; Object.assign(filters,resolved.filters);
+  if(mode==='browse'){
+    const origin=extractBrowseOrigin(text);
+    if(origin.error)return {original,text:'',filters,error:origin.error};
+    text=origin.text;if(origin.origin)filters.origin=origin.origin;
+    if(/\b(?:in stock only|in stock|available only|available now)\b/.test(text)){filters.available_only=true;text=text.replace(/\b(?:in stock only|in stock|available only|available now)\b/g,' ');}
+    if(/\b(?:include out of stock|all stock)\b/.test(text)){filters.available_only=false;text=text.replace(/\b(?:include out of stock|all stock)\b/g,' ');}
+    if(/\b(?:best value|lowest unit price)\b/.test(text)){filters.sort='unit';text=text.replace(/\b(?:best value|lowest unit price)\b/g,' ');}
+    if(typeof filters.min_price==='number'&&typeof filters.max_price==='number'&&filters.min_price>filters.max_price)return {original,text:'',filters,error:'Minimum price must not exceed maximum price.'};
+  }
   if (/\borganic\b/.test(text) && !/\b(?:non[ -]organic|not organic)\b/.test(text)) {
     filters.organic_required=true; text=text.replace(/\borganic(?:\s+only)?\b/g,' ').replace(/\bonly\s*$/,' ');
   }
@@ -150,7 +165,7 @@ export function parseGroceryQuery(raw: string, mode: 'browse' | 'list' = 'browse
   for (const form of ['frozen','dried','canned']) {
     if(new RegExp(`\\b${form}\\b`).test(text)) { filters.required_form=form; break; }
   }
-  const normalized=normalizeText(text);
+  const normalized=normalizeText(text).replace(mode==='browse'&&Object.keys(filters).length?/^(?:and|with) +| +(?:and|with)$/g:/$^/g,'').trim();
   for(const phrase of ['non organic','lactose free','sugar free','gluten free','unsalted','full fat','low fat']) {
     if (` ${normalized} `.includes(` ${phrase} `)) { filters.required_phrase=phrase; break; }
   }
@@ -163,14 +178,22 @@ export function correctedDisplay(parsed: ParsedGroceryQuery, corrected: string |
   // Reconstruct constraints removed by parsing so clicking the correction cannot drop them.
   const parts=[corrected];
   if(parsed.filters.sort==='price') parts.unshift('Cheapest');
-  if(parsed.filters.organic_required) parts.unshift('organic');
+  if(parsed.filters.organic_required||parsed.filters.organic===true) parts.unshift('organic');
   if(parsed.filters.preferred_pack_pattern) parts.push(String(parsed.filters.preferred_pack_pattern));
   else if(parsed.packQuantity && parsed.packCount) parts.push(`${parsed.packCount} x ${parsed.packQuantity.value}${parsed.packQuantity.unit}`);
+  else if(parsed.filters.preferred_quantity&&parsed.filters.preferred_unit)parts.push(`${parsed.filters.preferred_quantity}${parsed.filters.preferred_unit}`);
   else if(parsed.quantity) parts.push(`${parsed.quantity.value}${parsed.quantity.unit}`);
   else if(parsed.packCount) parts.push(`${parsed.packCount} packs`);
-  if(parsed.filters.quantity_min)parts.push(`${parsed.filters.quantity_min}${parsed.filters.quantity_unit}–${parsed.filters.quantity_max}${parsed.filters.quantity_unit}`);
+  if(parsed.filters.quantity_min&&parsed.filters.quantity_max)parts.push(`${parsed.filters.quantity_min}${parsed.filters.quantity_unit}–${parsed.filters.quantity_max}${parsed.filters.quantity_unit}`);
+  else if(parsed.filters.quantity_min)parts.push(`at least ${parsed.filters.quantity_min}${parsed.filters.quantity_unit}`);
+  else if(parsed.filters.quantity_max)parts.push(`up to ${parsed.filters.quantity_max}${parsed.filters.quantity_unit}`);
+  if(parsed.filters.origin)parts.push(`origin ${parsed.filters.origin}`);
+  if(parsed.filters.min_price!==undefined)parts.push(`at least AED ${parsed.filters.min_price}`);
+  if(parsed.filters.available_only===false)parts.push('include out of stock');
+  if(parsed.filters.sort==='unit')parts.unshift('lowest unit price');
+  if(parsed.filters.unit)parts.push('per '+parsed.filters.unit);
   if(parsed.filters.brand)parts.push(`brand ${parsed.filters.brand}`);
   if(parsed.filters.retailer)parts.push(`from ${parsed.filters.retailer}`);
-  if(parsed.filters.max_price) parts.push(`under AED ${parsed.filters.max_price}`);
+  if(parsed.filters.max_price!==undefined) parts.push(`under AED ${parsed.filters.max_price}`);
   return parts.join(' ');
 }

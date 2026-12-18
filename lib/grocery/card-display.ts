@@ -45,8 +45,35 @@ export function orderCardOffers(offers:CardOffer[],mode:CardSort,pageSort?:strin
 export function retailerLogoKey(name:string){
   return name.toLowerCase().trim().replace(/^www\./,'').replace(/\.(?:com|ae)(?:\.ae)?$/,'').replace(/[^a-z0-9]/g,'');
 }
-export function offerWindow<T>(offers:T[],columns:number,expanded:boolean){
-  const capacity=Math.max(1,columns)*2;
+export function offerWindow<T>(offers:T[],columns:number,expanded:boolean,rows=2){
+  const capacity=Math.max(2,Math.max(1,columns)*Math.max(1,rows));
   const hasMore=offers.length>capacity;
   return {hasMore,items:hasMore&&!expanded?offers.slice(0,capacity-1):offers,hidden:hasMore?offers.length-capacity+1:0};
+}
+
+/** Count rows against the independent columns, never against the grid's own height. */
+export function visibleOfferRows(height:number,headerHeight:number,rowHeight:number,gap:number,columns:number,stacked:boolean){
+  if(stacked)return 2;
+  const minRows=columns===1?2:1;
+  if(!Number.isFinite(height)||!Number.isFinite(headerHeight)||rowHeight<=0)return Math.max(minRows,2);
+  return Math.max(minRows,Math.floor((height-headerHeight+gap+0.5)/(rowHeight+gap)));
+}
+
+/** Recommendations are display-only and never change comparison/optimizer eligibility. */
+export function cardHighlights(offers:CardOffer[]){
+  // Publish unknown-stock prices with an explicit warning; never recommend
+  // a recorded out-of-stock offer or a missing/nonpositive price.
+  const candidates=offers.filter(o=>displayStock(o.offer)!==false&&Number.isFinite(o.offer.price)&&o.offer.price>0);
+  const tie=(a:CardOffer,b:CardOffer)=>Number(displayStock(b.offer)===true)-Number(displayStock(a.offer)===true)||a.key.localeCompare(b.key);
+  const cheapest=[...candidates].sort((a,b)=>a.offer.price-b.offer.price||tie(a,b))[0];
+  const eligible=candidates.filter(o=>['g','ml','pc'].includes(o.pack.unit||'')&&['exact','approx','range'].includes(o.pack.kind)&&o.pack.min!=null&&o.pack.max!=null&&o.pack.min>0&&o.pack.max>=o.pack.min&&(o.pack.kind!=='exact'||o.pack.explicit||o.size.size_unit!=='unknown'));
+  // Compare only within one dimension. For ranges use the minimum listed
+  // quantity (worst-case price per unit); approximate packs remain estimates.
+  const dimension=['g','ml','pc'].find(unit=>eligible.some(o=>o.pack.unit===unit));
+  const best=eligible.filter(o=>o.pack.unit===dimension).sort((a,b)=>
+    a.offer.price/a.pack.min!-b.offer.price/b.pack.min!||
+    Number(a.pack.kind!=='exact')-Number(b.pack.kind!=='exact')||
+    a.offer.price-b.offer.price||tie(a,b)
+  )[0];
+  return {cheapest,best};
 }

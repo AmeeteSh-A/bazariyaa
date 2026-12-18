@@ -2,13 +2,15 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import {filterOverrides,filterParamKeys,type FilterParam} from '@/lib/grocery/filter-state';
+import filterStyles from './GrocerySearch.module.css';
 import { GroceryCard, type PostgresGroceryProduct } from '@/components/GroceryCard';
 import { OfferHistoryDialog } from '@/components/OfferHistory';
 import { isBrowseId, offerHref } from '@/lib/grocery/offer-types';
 import { uuid } from '@/lib/grocery/basket';
 import { VendorImage } from '@/components/VendorImage';
 import { Modal } from '@/components/Modal';
-import { ChevronRight, ListIcon, PinIcon, UploadIcon, CheckIcon } from '@/components/Icons';
+import { ChevronRight, ListIcon, PinIcon, UploadIcon, CheckIcon, CloseIcon } from '@/components/Icons';
 import GroceryNavigation from '@/components/GroceryNavigation';
 import GroceryRelatedProducts from '@/components/GroceryRelatedProducts';
 
@@ -71,6 +73,8 @@ export default function GrocerySearch({
 
   const [searchQuery, setSearchQuery] = useState(params.get('q') || '');
   const [activeBrand, setActiveBrand] = useState('All');
+  const [showCheapest,setShowCheapest]=useState(false);
+  const [showBestValue,setShowBestValue]=useState(false);
   const [activeType, setActiveType] = useState('All');
   const [sort, setSort] = useState<Sort>(q ? 'relevance' : 'price');
   const [modal, setModal] = useState<'list' | 'location' | 'summary' | null>(null);
@@ -86,6 +90,43 @@ export default function GrocerySearch({
   useEffect(()=>{resetListOptimization();},[listSummary,listFlex,listExcess,listSingle,listSplit,listBrandSub,listUnconfirmed,listFatChange,listFee]);
 
   const [filterError,setFilterError]=useState('');
+  const [filtersPastViewport,setFiltersPastViewport]=useState(false);
+  const [filterDrawerOpen,setFilterDrawerOpen]=useState(false);
+  const inlineFiltersRef=useRef<HTMLDivElement>(null);
+  const drawerRef=useRef<HTMLDialogElement>(null);
+  const drawerBrandsRef=useRef<HTMLDivElement>(null);
+  const filterButtonRef=useRef<HTMLButtonElement>(null);
+  // Only show the floating shortcut once the normal filters have scrolled
+  // above the header. The inline section always stays in the document flow.
+  useEffect(()=>{
+    const section=inlineFiltersRef.current;
+    if(!section)return;
+    const measure=()=>{
+      const headerBottom=document.querySelector('header.header')?.getBoundingClientRect().bottom??68;
+      setFiltersPastViewport(section.getBoundingClientRect().bottom<=Math.max(0,headerBottom));
+    };
+    measure();
+    window.addEventListener('scroll',measure,{passive:true});
+    window.addEventListener('resize',measure);
+    const observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(measure):null;
+    observer?.observe(section);
+    return ()=>{window.removeEventListener('scroll',measure);window.removeEventListener('resize',measure);observer?.disconnect();};
+  },[searchResults]);
+  useEffect(()=>{
+    if(!filterDrawerOpen)return;
+    const dialog=drawerRef.current;
+    if(!dialog)return;
+    const overflow=document.body.style.overflow;
+    if(!dialog.open)dialog.showModal();
+    document.body.style.overflow='hidden';
+    return ()=>{
+      if(dialog.open)dialog.close();
+      document.body.style.overflow=overflow;
+      const button=filterButtonRef.current;
+      if(button?.isConnected)button.focus({preventScroll:true});
+      else inlineFiltersRef.current?.focus({preventScroll:true});
+    };
+  },[filterDrawerOpen]);
   const [listError,setListError]=useState('');
   const [showWishlist,setShowWishlist]=useState(false);
   const [savedNames,setSavedNames]=useState<Record<string,string>>({});
@@ -112,8 +153,8 @@ export default function GrocerySearch({
 
   useEffect(() => {
     setSearchQuery(params.get('q') || '');
-    setActiveBrand(params.get('brand') || 'All');
-    setActiveType(params.get('type') || 'All');
+    setActiveBrand(String(searchResults?.interpreted?.filters?.brand||'All'));
+    setActiveType(String(searchResults?.interpreted?.filters?.type||'All'));
     setSort((searchResults?.interpreted?.filters?.sort as Sort) || (params.get('sort') as Sort) || (params.get('q') ? 'relevance' : 'price'));
     listRequest.current++;setIsProcessingList(false);setIsExtractingText(false);setModal(params.get('list') ? 'list' : null);
   }, [params]);
@@ -122,11 +163,14 @@ export default function GrocerySearch({
     const p = new URLSearchParams(params.toString());
     if ('q' in updates && !('prefix' in updates)) p.delete('prefix');
     if (!('offset' in updates) && Object.keys(updates).some(k => k !== 'expand')) p.delete('offset');
+    const overrides=new Set(filterOverrides(p.get('overrides')||''));
+    Object.keys(updates).forEach(k=>{if(Object.hasOwn(filterParamKeys,k))overrides.add(k as FilterParam);});
+    if(overrides.size)p.set('overrides',[...overrides].join(','));
     Object.entries(updates).forEach(([k, v]) => {
       if (v && v !== 'All') p.set(k, v);
       else p.delete(k);
     });
-    router.push(`/grocery?${p.toString()}`, { scroll: options?.scroll ?? true });
+    router.push(`/grocery?${p.toString()}`, { scroll: options?.scroll ?? !Object.keys(updates).some(k=>Object.hasOwn(filterParamKeys,k)) });
   };
 
   const navigateCategory = (path: string) => {
@@ -170,7 +214,14 @@ export default function GrocerySearch({
   const products = sections;
   const offset = Math.floor(Math.min(100000,Math.max(0, Number.parseInt(params.get('offset') || '0', 10) || 0))/50)*50;
   const total = searchResults?.total ?? products.length;
-  const selectedUnit = params.get('unit') || '';
+  const effective=searchResults?.interpreted?.filters||{};
+  const selectedUnit=String(effective.unit||'');
+  const filterValue=(key:string)=>String(effective[key]??'');
+  const organic=effective.organic===true||effective.organic_required===true;
+  const stock=effective.available_only!==false;
+  const selectedForm=String(effective.form||effective.required_form||'');
+  const quantityMin=filterValue('quantity_min'),quantityMax=filterValue('quantity_max'),quantityUnit=filterValue('quantity_unit');
+  const preferred=filterValue('preferred_quantity'),preferredUnit=filterValue('preferred_unit');
   const preferredQuantity=searchResults?.interpreted?.quantity;
   const packPattern=searchResults?.interpreted?.pack_pattern;
   const effectiveMax=searchResults?.interpreted?.filters?.max_price;
@@ -235,6 +286,86 @@ export default function GrocerySearch({
   const commitList=()=>{if(committed.current||!stagedItems.length||unresolved)return;if(listPlan&&planCaveat(listPlan)&&!window.confirm('Accept the reviewed substitutions and unconfirmed offers? Confirm price, stock and quantity at the retailer.'))return;const next=addItems(cartItems,stagedItems);if(next.reduce((n,i)=>n+i.qty,0)!==cartItems.concat(stagedItems).reduce((n,i)=>n+i.qty,0)){setListError('Basket limit reached. Reduce quantities or split the list. Nothing was added.');return;}committed.current=true;addMany(stagedItems);setListSummary([]);setText('');setModal(null);setCartOpen(true);};
 
 
+  const renderBrands=(inDrawer=false)=>{
+    const brandRef=inDrawer?drawerBrandsRef:subsRef;
+    return (<div style={{ position: 'relative', marginBottom: 12 }}>
+            <div className="scroll-x" ref={brandRef} style={{ paddingRight: 44 }} role="group" aria-label="Brands">
+              <button type="button" className="chip" aria-pressed={activeBrand === 'All'} onClick={() => { setActiveBrand('All'); updateUrl({ brand: 'All', expand:null }, { scroll: false }); }}>All Brands</button>
+              {activeBrand!=='All'&&!brands.some((b:any)=>String(b.value).toLowerCase()===activeBrand.toLowerCase())&&<span className="muted">{activeBrand} (0)</span>}
+              {brands.map((b: any) => (
+                <button key={b.value} type="button" className="chip" aria-pressed={String(b.value).toLowerCase()===activeBrand.toLowerCase()} onClick={() => { setActiveBrand(b.value); updateUrl({ brand: b.value, expand:null }, { scroll: false }); }}>
+                  {b.value} ({b.count})
+                </button>
+              ))}
+            </div>
+            <button type="button" className="icon-btn" aria-label="Scroll brands" style={{ position: 'absolute', right: 0, top: '50%', transform: 'translateY(-50%)', width: 34, height: 34 }} onClick={() => brandRef.current?.scrollBy({ left: 260, behavior: 'smooth' })}><ChevronRight size={16} /></button>
+          </div>);
+  };
+  const renderSort=()=> (<label className="row" style={{ fontSize: 13 }}><span className="muted">Sort</span>
+              <select className="chip" value={sort} onChange={e => { setSort(e.target.value as Sort); updateUrl({ sort: e.target.value }); }}>
+                <option value="relevance">Relevance</option>
+                <option value="price">Lowest price</option>
+                <option value="unit">Lowest unit price</option>
+              </select>
+            </label>);
+  const renderFilterControls=(inDrawer=false)=> (<div className={`${filterStyles.controls} ${inDrawer?filterStyles.drawerControls:''}`}>
+            {([
+  ['retailer', 'Retailer'],
+  ['category', 'Category'],
+  ['form', 'Form'],
+  ['type', 'Product type'],
+  ['unit', 'Unit'],
+  ['variety', 'Variety'],
+  ['origin', 'Origin']
+] as const).map(([key, label]) => {
+              const options=facets[key]||[];const selected=key==='form'?selectedForm:filterValue(key);
+              if(!options.length&&!selected)return null;
+              return <label className={filterStyles.facet} key={key}>{label} <select className="chip" value={selected} onChange={e=>updateUrl({[key]:e.target.value||null,expand:null,...(key==='unit'?{size:null}:{})})}>
+                <option value="">All</option>
+                {selected&&!options.some((v:any)=>v.value===selected)&&<option value={selected}>{selected} (0)</option>}
+                {options.map((v:any)=><option key={v.value} value={v.value}>{v.label||v.value} ({v.count})</option>)}
+              </select></label>;
+            })}
+            <form key={`price-range:${filterValue('min_price')}:${filterValue('max_price')}`} className={`row ${filterStyles.rangeForm}`} style={{gap:4}} onSubmit={e=>{e.preventDefault();const data=new FormData(e.currentTarget);const min=String(data.get('min')||''),max=String(data.get('max')||'');if(min&&max&&Number(min)>Number(max)){setFilterError('Minimum price must not exceed maximum price.');return;}setFilterError('');updateUrl({min:min||null,max:max||null,expand:null});}}>
+              <label>Price AED <input name="min" type="number" min="0" step="0.01" placeholder="Min" defaultValue={filterValue('min_price')} style={{width:70}}/></label>
+              <input name="max" type="number" min="0" step="0.01" placeholder="Max" aria-label="Maximum price" defaultValue={filterValue('max_price')} style={{width:70}}/>
+              <button className="chip" type="submit">Apply</button>
+            </form>
+            <form key={`quantity-range:${quantityMin}:${quantityMax}:${quantityUnit}`} className={`row ${filterStyles.rangeForm}`} style={{gap:4,flexWrap:'wrap'}} onSubmit={e=>{
+              e.preventDefault();const d=new FormData(e.currentTarget);const lo=String(d.get('qmin')||''),hi=String(d.get('qmax')||''),u=String(d.get('qunit')||'');
+              if((lo||hi)&&!u){setFilterError('Choose a quantity unit.');return;}
+              if(lo&&hi&&Number(lo)>Number(hi)){setFilterError('Minimum quantity must not exceed maximum quantity.');return;}
+              if(u==='pc'&&[lo,hi].some(v=>v&&!Number.isInteger(Number(v)))){setFilterError('Piece quantities must be whole numbers.');return;}
+              setFilterError('');updateUrl({qmin:lo||null,qmax:hi||null,qunit:(lo||hi)?u:null,expand:null});
+            }}>
+              <label>Pack range <input name="qmin" type="number" min="0.001" max="1000000" step="any" placeholder="Min" defaultValue={quantityMin} style={{width:70}}/></label>
+              <input name="qmax" type="number" min="0.001" max="1000000" step="any" placeholder="Max" aria-label="Maximum pack quantity" defaultValue={quantityMax} style={{width:70}}/>
+              <select name="qunit" className="chip" defaultValue={quantityUnit} aria-label="Pack range unit"><option value="">Unit</option><option value="g">g</option><option value="ml">ml</option><option value="pc">pc</option></select>
+              <button type="submit" className="chip">Apply</button>
+            </form>
+            <form key={`preferred-pack:${preferred}:${preferredUnit}:${packPattern||''}`} className={`row ${filterStyles.rangeForm}`} style={{gap:4,flexWrap:'wrap'}} onSubmit={e=>{
+              e.preventDefault();const d=new FormData(e.currentTarget),v=String(d.get('preferred')||''),u=String(d.get('punit')||'');
+              if(v&&!u){setFilterError('Choose a preferred pack unit.');return;}
+              if(v&&u==='pc'&&!Number.isInteger(Number(v))){setFilterError('Piece quantities must be whole numbers.');return;}
+              setFilterError('');updateUrl({preferred:v||null,punit:v?u:null,expand:null});
+            }}>
+              <label>Preferred pack <input name="preferred" type="number" min="0.001" max="1000000" step="any" placeholder="Amount" defaultValue={preferred} style={{width:80}}/></label>
+              <select name="punit" className="chip" defaultValue={preferredUnit} aria-label="Preferred pack unit"><option value="">Unit</option><option value="g">g</option><option value="ml">ml</option><option value="pc">pc</option></select>
+              <button type="submit" className="chip">Apply</button>
+            </form>
+            {packPattern&&<small className="muted">Preferred multipack: {packPattern}</small>}
+            <label className={filterStyles.facet}>Product attribute <select className="chip" value={filterValue('required_phrase')} onChange={e=>updateUrl({phrase:e.target.value||null,expand:null})}>
+              <option value="">All</option>{['non organic','lactose free','sugar free','gluten free','unsalted','full fat','low fat'].map(v=><option key={v} value={v}>{v}</option>)}
+            </select></label>
+            <button className="chip" onClick={()=>{setFilterError('');updateUrl({brand:null,form:null,type:null,retailer:null,origin:null,variety:null,unit:null,min:null,max:null,organic:null,stock:'1',category:null,qmin:null,qmax:null,qunit:null,preferred:null,punit:null,phrase:null,expand:null,listing:null});}}>Reset filters</button>
+            {filterError&&<span role="alert" style={{color:'var(--red)'}}>{filterError}</span>}
+            <label className={filterStyles.check}><input type="checkbox" checked={organic} onChange={e=>updateUrl({organic:e.target.checked?'1':'0',expand:null})}/> Organic only</label>
+            <label className={filterStyles.check} title="Includes reported in-stock offers and offers with unknown stock; excludes reported out of stock"><input type="checkbox" checked={stock} onChange={e=>updateUrl({stock:e.target.checked?'1':'0',expand:null})}/> In stock only</label>
+            <label className={filterStyles.check}><input type="checkbox" checked={showCheapest} onChange={e=>setShowCheapest(e.target.checked)}/> Show cheapest</label>
+            <label className={filterStyles.check}><input type="checkbox" checked={showBestValue} onChange={e=>setShowBestValue(e.target.checked)}/> Show best value</label>
+          </div>);
+
+
   return (
     <div className="container container--wide">
       <section className="gs-hero">
@@ -297,18 +428,8 @@ export default function GrocerySearch({
 )}
 
         <div style={{ minWidth: 0 }}>
-          <div style={{ position: 'relative', marginBottom: 20 }}>
-            <div className="scroll-x" ref={subsRef} style={{ paddingRight: 44 }} role="group" aria-label="Brands">
-              <button type="button" className="chip" aria-pressed={activeBrand === 'All'} onClick={() => { setActiveBrand('All'); updateUrl({ brand: 'All', expand:null }, { scroll: false }); }}>All Brands</button>
-              {activeBrand!=='All'&&!brands.some((b:any)=>b.value===activeBrand)&&<span className="muted">{activeBrand} (0)</span>}
-              {brands.map((b: any) => (
-                <button key={b.value} type="button" className="chip" aria-pressed={b.value === activeBrand} onClick={() => { setActiveBrand(b.value); updateUrl({ brand: b.value, expand:null }, { scroll: false }); }}>
-                  {b.value} ({b.count})
-                </button>
-              ))}
-            </div>
-            <button type="button" className="icon-btn" aria-label="Scroll brands" style={{ position: 'absolute', right: 0, top: '50%', transform: 'translateY(-50%)', width: 34, height: 34 }} onClick={() => subsRef.current?.scrollBy({ left: 260, behavior: 'smooth' })}><ChevronRight size={16} /></button>
-          </div>
+          <div ref={inlineFiltersRef} tabIndex={-1} className={filterStyles.inlineFilters}>
+          {renderBrands()}
 
           <div className="row" style={{ justifyContent: 'space-between', marginBottom: 18 }}>
             <div>
@@ -323,68 +444,12 @@ export default function GrocerySearch({
               </h2>
               <div className="muted" style={{ fontSize: 13 }}>Showing {products.length ? offset+1 : 0}–{offset+products.length} of {total} results</div>
             </div>
-            <label className="row" style={{ fontSize: 13 }}><span className="muted">Sort</span>
-              <select className="chip" value={sort} onChange={e => { setSort(e.target.value as Sort); updateUrl({ sort: e.target.value }); }}>
-                <option value="relevance">Relevance</option>
-                <option value="price">Lowest price</option>
-                <option value="unit">Lowest unit price</option>
-              </select>
-            </label>
+            {renderSort()}
           </div>
 
           <p className="muted" style={{fontSize:12}}>{total.toLocaleString()} product groups · {(searchResults?.offer_total??total).toLocaleString()} retailer offers. Choose a pack and retailer to compare recorded prices.</p>
-          <div className="row" style={{gap:8,flexWrap:'wrap',marginBottom:16}}>
-            {([
-  ['retailer', 'Retailer'],
-  ['form', 'Form'],
-  ['type', 'Product type'],
-  ['unit', 'Unit'],
-  ['variety', 'Variety'],
-  ['origin', 'Origin']
-] as const).map(([key, label]) => {
-              const options=facets[key]||[];const selected=params.get(key)||'';
-              if(!options.length&&!selected)return null;
-              return <label key={key}>{label} <select className="chip" value={selected} onChange={e=>updateUrl({[key]:e.target.value||null,expand:null,...(key==='unit'?{size:null}:{})})}>
-                <option value="">All</option>
-                {selected&&!options.some((v:any)=>v.value===selected)&&<option value={selected}>{selected} (0)</option>}
-                {options.map((v:any)=><option key={v.value} value={v.value}>{v.label||v.value} ({v.count})</option>)}
-              </select></label>;
-            })}
-            <form key={`${params.get('min')||''}-${params.get('max')||''}`} className="row" style={{gap:4}} onSubmit={e=>{e.preventDefault();const data=new FormData(e.currentTarget);const min=String(data.get('min')||''),max=String(data.get('max')||'');if(min&&max&&Number(min)>Number(max)){setFilterError('Minimum price must not exceed maximum price.');return;}setFilterError('');updateUrl({min:min||null,max:max||null,expand:null});}}>
-              <label>Price AED <input name="min" type="number" min="0" step="0.01" placeholder="Min" defaultValue={params.get('min')||''} style={{width:70}}/></label>
-              <input name="max" type="number" min="0" step="0.01" placeholder="Max" aria-label="Maximum price" defaultValue={params.get('max')||''} style={{width:70}}/>
-              <button className="chip" type="submit">Apply</button>
-            </form>
-            <button className="chip" onClick={()=>{setFilterError('');updateUrl({brand:null,form:null,type:null,retailer:null,origin:null,variety:null,unit:null,min:null,max:null,organic:null,stock:null,category:null,expand:null,listing:null});}}>Reset filters</button>
-            {filterError&&<span role="alert" style={{color:'var(--red)'}}>{filterError}</span>}
-            <label>
-  <input
-    type="checkbox"
-    checked={params.get('organic') === '1'}
-    onChange={e => updateUrl({
-      organic: e.target.checked ? '1' : null,
-      expand: null
-    })}
-  />
-  {' '}Organic only
-</label>
-
-<label>
-  <input
-    type="checkbox"
-    checked={params.get('stock') === '1'}
-    onChange={e => updateUrl({
-      stock: e.target.checked ? '1' : null,
-      expand: null
-    })}
-  />
-  {' '}In stock only
-</label>
+          <div className={filterStyles.inlineCard}>{renderFilterControls()}</div>
           </div>
-          {(preferredQuantity||typeof effectiveMax==='number'||searchResults?.interpreted?.filters?.quantity_min||searchResults?.interpreted?.filters?.retailer)&&<div className="row" style={{gap:8,flexWrap:'wrap',marginBottom:12}}>
-            {searchResults?.interpreted?.filters?.quantity_min&&<span className="chip">Pack range: {formatNormalizedUnit(searchResults.interpreted.filters.quantity_min,searchResults.interpreted.filters.quantity_unit)} – {formatNormalizedUnit(searchResults.interpreted.filters.quantity_max,searchResults.interpreted.filters.quantity_unit)}</span>}{searchResults?.interpreted?.filters?.retailer&&<span className="chip">Retailer: {searchResults.interpreted.filters.retailer}</span>}{preferredQuantity&&<span className="chip">Preferred pack: {formatNormalizedUnit(preferredQuantity.value,preferredQuantity.unit)}</span>}
-            {typeof effectiveMax==='number'&&<span className="chip">Maximum price: AED {effectiveMax}</span>}
-          </div>}
           {sort==='unit' &&!selectedUnit&&<p className="muted">Choose weight, volume or count to compare unit prices. Until then results use relevance order.</p>}
           {searchError && <div role="alert" className="card" style={{padding:16}}>{searchError} <button className="chip" onClick={()=>router.refresh()}>Retry</button></div>}
           {activeCorrectedQuery && activeFuzzyFrom && (
@@ -424,8 +489,11 @@ export default function GrocerySearch({
               <div ref={gridTopRef} style={{scrollMarginTop:'20px'}}/>
               {products.map((p:any)=>{
                 const open=expandedSection?.key===p.key;
+                // Use the same reviewed taxonomy as the sidebar, not title matching.
+                const path=(groupPaths[String(p.key).toLowerCase()]||'').split('|').filter(Boolean).slice(0,2);
+                const categoryPath=path.map((part,i)=>navigation.find(n=>n.id===path.slice(0,i+1).join('|'))?.label||part).join(' > ');
                 return <div key={p.key} style={{display:'grid',gap:12,minWidth:0}}>
-                  <GroceryCard p={p} preferredBrand={activeBrand==='All'?(searchResults?.interpreted?.filters?.brand||null):activeBrand} preferredOrigin={params.get('origin')} sort={sort} unit={selectedUnit}
+                  <GroceryCard p={p} categoryPath={categoryPath} showCheapest={showCheapest} showBestValue={showBestValue} preferredBrand={activeBrand==='All'?(searchResults?.interpreted?.filters?.brand||null):activeBrand} preferredOrigin={filterValue('origin')} sort={sort} unit={selectedUnit}
                     preferredQuantity={preferredQuantity} packPattern={packPattern} selectedListing={params.get('listing')||undefined} expanded={open} onExpand={handleExpandProduct}/>
                 </div>;
               })}
@@ -455,6 +523,36 @@ export default function GrocerySearch({
 
         </div>
       </div>
+
+      {filtersPastViewport&&<button
+        ref={filterButtonRef} type="button" className={filterStyles.floatingFilters}
+        aria-label="Open filters" title="Filters" aria-haspopup="dialog" aria-expanded={filterDrawerOpen}
+        onClick={()=>setFilterDrawerOpen(true)}>
+        <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+          <path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="var(--surface,#fff)"/><circle cx="15" cy="12" r="2" fill="var(--surface,#fff)"/><circle cx="10" cy="18" r="2" fill="var(--surface,#fff)"/>
+        </svg>
+      </button>}
+      {filterDrawerOpen&&<dialog ref={drawerRef} className={filterStyles.drawer} aria-labelledby="grocery-filter-title"
+        onCancel={e=>{e.preventDefault();setFilterDrawerOpen(false);}}
+        onClick={e=>{if(e.target===e.currentTarget)setFilterDrawerOpen(false);}}>
+        <div className={filterStyles.drawerInner}>
+          <div className={filterStyles.drawerHeader}>
+            <h2 className="h3" id="grocery-filter-title">Filters</h2>
+            <button className="icon-btn" type="button" aria-label="Close filters" onClick={()=>setFilterDrawerOpen(false)}><CloseIcon size={20}/></button>
+          </div>
+          <div className={filterStyles.drawerBody}>
+            <div className={filterStyles.drawerGroup}>
+              <h3 className={filterStyles.groupTitle}>Brands</h3>
+              {renderBrands(true)}
+              {renderSort()}
+            </div>
+            {renderFilterControls(true)}
+          </div>
+          <div className={filterStyles.drawerFooter}>
+            <button type="button" className="btn btn--primary btn--block" onClick={()=>setFilterDrawerOpen(false)}>View {total.toLocaleString()} results</button>
+          </div>
+        </div>
+      </dialog>}
 
       {modal === 'location' && (
         <Modal title="Shopping location" subtitle="This preference does not yet filter retailer coverage. Confirm delivery and final charges with each retailer." onClose={() => setModal(null)}>

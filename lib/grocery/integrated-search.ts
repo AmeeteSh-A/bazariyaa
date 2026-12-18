@@ -3,7 +3,8 @@ import {parseGroceryQuery,correctedDisplay,groceryWord,normalizeText,type Parsed
 import {broadDepartment,type BrowseRow} from './navigation';
 import {groupedSection,type GroupedRow} from './grouped-shape';
 import {stockStatus} from './stock-status';
-type Options={exact?:boolean;filters?:GroceryFilters;offset?:number;limit?:number;autocomplete?:boolean;importedNav?:string};
+import {effectiveFilterState,stripOverriddenTerms,type FilterParam} from './filter-state';
+type Options={exact?:boolean;filters?:GroceryFilters;overrides?:FilterParam[];defaultAvailable?:boolean;offset?:number;limit?:number;autocomplete?:boolean;importedNav?:string};
 type Entry<T>={expires:number;promise:Promise<T>};
 function singleFlight<T>(cache:Map<string,Entry<T>>,key:string,ttl:number,load:()=>Promise<T>):Promise<T>{
  const now=Date.now(),old=cache.get(key);if(old&&old.expires>now)return old.promise;
@@ -58,11 +59,12 @@ export async function parseCatalogQuery(query:string,mode:'browse'|'list'='brows
 }
 export async function searchIntegratedGroceries(query:string,options:Options={}){
  const parsed=await parseCatalogQuery(query);if(parsed.error)throw Error(parsed.error);
- const filters:GroceryFilters={...options.filters,...parsed.filters};
- if(options.filters?.sort)filters.sort=options.filters.sort;
- if(typeof options.filters?.max_price==='number'&&typeof parsed.filters.max_price==='number')filters.max_price=Math.min(options.filters.max_price,parsed.filters.max_price);
- const department=broadDepartment(parsed.text);if(department&&!filters.nav)filters.nav=department;
+ const filters=effectiveFilterState(parsed.filters,options.filters,options.overrides,options.defaultAvailable);
+ const productText=stripOverriddenTerms(parsed.text,parsed.filters,options.overrides||[]);
+ if(typeof filters.min_price==='number'&&typeof filters.max_price==='number'&&filters.min_price>filters.max_price)throw Error('Minimum price must not exceed maximum price.');
+ if(typeof filters.quantity_min==='number'&&typeof filters.quantity_max==='number'&&filters.quantity_min>filters.quantity_max)throw Error('Minimum quantity must not exceed maximum quantity.');
+ const department=broadDepartment(productText);if(department&&!filters.nav)filters.nav=department;
  const offset=options.offset??0,limit=options.limit??50;
- const data=await groupedRows(department?'':parsed.text,options.autocomplete?{...filters,_prefix:true}:filters,!!options.exact,offset,limit);
- return {sections:(data.groups as GroupedRow[]).map(groupedSection),facets:data.facets||{},total:data.total,offer_total:data.offer_total,next_cursor:offset+limit<data.total?offset+limit:null,interpreted:{query:parsed.original,product_query:data.corrected||parsed.text,corrected_query:correctedDisplay(parsed,data.corrected||null),quantity:parsed.quantity,pack_pattern:parsed.filters.preferred_pack_pattern??null,department:department??null,filters}};
+ const data=await groupedRows(department?'':productText,options.autocomplete?{...filters,_prefix:true}:filters,!!options.exact,offset,limit);
+ return {sections:(data.groups as GroupedRow[]).map(groupedSection),facets:data.facets||{},total:data.total,offer_total:data.offer_total,next_cursor:offset+limit<data.total?offset+limit:null,interpreted:{query:parsed.original,product_query:data.corrected||productText,corrected_query:correctedDisplay({...parsed,filters,quantity:undefined,packQuantity:undefined,packCount:undefined},data.corrected||null),quantity:filters.preferred_quantity&&filters.preferred_unit?{value:Number(filters.preferred_quantity),unit:filters.preferred_unit}:undefined,pack_pattern:filters.preferred_pack_pattern??null,department:department??null,filters}};
 }

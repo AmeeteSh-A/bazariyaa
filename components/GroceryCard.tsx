@@ -6,7 +6,7 @@ import { offerCartItem, type Offer } from '@/lib/grocery/offer-types';
 import { PriceHistoryButton, OfferHistoryIcon } from './OfferHistory';
 import { OfferReportButton } from './OfferReportButton';
 import styles from './GroceryCard.module.css';
-import { displayStock, definedAttributes, orderCardOffers, retailerLogoKey, offerWindow, type CardSort } from '@/lib/grocery/card-display';
+import { displayStock, definedAttributes, orderCardOffers, retailerLogoKey, visibleOfferRows, cardHighlights, type CardSort } from '@/lib/grocery/card-display';
 import { stockStatus } from '@/lib/grocery/stock-status';
 import { inr, formatNormalizedUnit } from '@/utils/format';
 import { HeartIcon } from './Icons';
@@ -125,6 +125,26 @@ function CardStockLabel({store}:{store:GroceryStore}){
   return <span style={{fontSize:11,fontWeight:600,color:stock===true?'var(--green)':stock===false?'#777':'var(--faint)'}}>{stock===true?'In stock':stock===false?'Out of stock':'Stock unknown'}</span>;
 }
 
+function HighlightTile({kind,offer,selected,onSelect}:{kind:'cheapest'|'best';offer?:CardOffer;selected:boolean;onSelect:()=>void}){
+  const best=kind==='best';
+  const estimated=best&&offer&&offer.pack.kind!=='exact';
+  const label=best?(estimated?'Best value (est.)':'Best value'):'Cheapest';
+  const style=best?styles.bestValue:styles.cheapest;
+  if(!offer)return <div className={`${styles.highlight} ${style}`}><b className={styles.highlightLabel}>{label}</b><small className="muted">{best?'No comparable quantities':'No available offers'}</small></div>;
+  const seller=offer.offer;
+  const quantity=offer.pack.min!=null&&offer.pack.max!=null?offer.pack.label:'Size not specified';
+  return <button type="button" className={`${styles.highlight} ${style}`} aria-pressed={selected}
+    onClick={onSelect} title={seller.name+' · '+seller.listing_title+' · '+quantity}
+    aria-label={label+', '+seller.name+', '+quantity+', '+inr(seller.price)+(best?', '+readableUnitPrice(offer):'')+(displayStock(seller)===null?', stock unknown':'')}>
+    <b className={styles.highlightLabel}>{label}</b>
+    <VendorImage src={seller.image_url} alt={seller.listing_title} style={{width:46,height:46,objectFit:'contain',display:'block',maxWidth:'100%'}}/>
+    <span className={styles.highlightQuantity}>{quantity}</span>
+    <strong className={styles.highlightPrice}>{inr(seller.price)}</strong>
+    {best&&<strong className={styles.highlightUnit}>{readableUnitPrice(offer)}</strong>}
+    {displayStock(seller)===null&&<small className="muted">Stock unknown</small>}
+  </button>;
+}
+
 export function GroceryCard({
   p,
   preferredBrand,
@@ -135,7 +155,10 @@ export function GroceryCard({
   packPattern,
   expanded,
   onExpand,
-  selectedListing
+  selectedListing,
+  categoryPath,
+  showCheapest=false,
+  showBestValue=false
 }: {
   p: PostgresGroceryProduct;
   preferredBrand?: string | null;
@@ -147,6 +170,9 @@ export function GroceryCard({
   expanded?: boolean;
   onExpand?: (p: PostgresGroceryProduct) => void;
   selectedListing?:string;
+  categoryPath?:string;
+  showCheapest?:boolean;
+  showBestValue?:boolean;
 }) {
   const { wishes, toggleWish } = useCart();
   const offers=useMemo(()=>cardOffers(p.variants),[p.variants]);
@@ -160,18 +186,45 @@ export function GroceryCard({
   const [cardSort,setCardSort]=useState<CardSort>('relevance');
   const [showMore,setShowMore]=useState(false);
   const [storeCols,setStoreCols]=useState(2);
+  const [storeRows,setStoreRows]=useState(2);
+  const [rowPixels,setRowPixels]=useState(120);
   const retailerGrid=useRef<HTMLDivElement>(null);
+  const retailerHeader=useRef<HTMLDivElement>(null);
+  const productColumn=useRef<HTMLDivElement>(null);
+  const priceColumn=useRef<HTMLDivElement>(null);
+  const actionColumn=useRef<HTMLDivElement>(null);
   useEffect(()=>{
     const grid=retailerGrid.current;
     if(!grid)return;
-    const measure=()=>setStoreCols(Math.min(3,Math.max(1,Math.floor((grid.clientWidth+6)/145))));
+    const measure=()=>{
+      const cols=Math.min(3,Math.max(1,Math.floor((grid.clientWidth+6)/145)));
+      const action=actionColumn.current;
+      const expansion=action?.querySelector('[data-offer-expand]');
+      const actionHeight=(action?.getBoundingClientRect().height||0)-(expansion?expansion.getBoundingClientRect().height+6:0);
+      const height=Math.max(productColumn.current?.getBoundingClientRect().height||0,priceColumn.current?.getBoundingClientRect().height||0,actionHeight);
+      const header=retailerHeader.current;
+      const headerHeight=header?header.getBoundingClientRect().height+parseFloat(getComputedStyle(header).marginBottom||'0'):0;
+      const computed=getComputedStyle(grid);
+      const rowHeight=parseFloat(computed.getPropertyValue('--offer-row-height'))||120;
+      const gap=parseFloat(computed.rowGap)||6;
+      const stacked=window.matchMedia('(max-width: 1180px)').matches;
+      const rows=visibleOfferRows(height,headerHeight,rowHeight,gap,cols,stacked);
+      setStoreCols(cols);
+      setStoreRows(rows);
+      // Share the leftover space between the visible rows when collapsed.
+      setRowPixels(stacked?rowHeight:Math.max(rowHeight,Math.floor((height-headerHeight-gap*(rows-1))/rows)));
+    };
+    // Observe natural heights of the three independent columns, not the card's
+    // overall height: expanding the retailer grid must never increase its own capacity.
     measure();
-    if(typeof ResizeObserver==='undefined'){window.addEventListener('resize',measure);return ()=>window.removeEventListener('resize',measure);}
-    const observer=new ResizeObserver(measure);observer.observe(grid);
-    return ()=>observer.disconnect();
+    window.addEventListener('resize',measure);
+    if(typeof ResizeObserver==='undefined')return ()=>window.removeEventListener('resize',measure);
+    const observer=new ResizeObserver(measure);
+    for(const el of [grid,retailerHeader.current,productColumn.current,priceColumn.current,actionColumn.current])if(el)observer.observe(el);
+    return ()=>{observer.disconnect();window.removeEventListener('resize',measure);};
   },[p.key,offers.length]);
   useEffect(()=>{
-    setFilters(initial);setFilterPriority(fields);setFilterNotice('');setSelectedKey(selectedListing||'');setHoveredKey(null);setShowMore(false);
+    setFilters(initial);setFilterPriority(fields);setFilterNotice('');setSelectedKey(selectedListing||'');setHoveredKey(null);
   },[p.key,initial,selectedListing]);
   const visibleOffers=useMemo(()=>orderCardOffers(filterCardOffers(offers,filters),cardSort,sort,unit),[offers,filters,cardSort,sort,unit]);
   const active=visibleOffers.find(o=>o.key===selectedKey)||visibleOffers[0];
@@ -182,6 +235,9 @@ export function GroceryCard({
   if(!current)return null;
   const shown=active?visibleOffers:orderCardOffers(filterCardOffers(offers,initial),cardSort,sort,unit);
   const activeStore=current.offer,currentVariant=current.variant,currentSize=current.size;
+  const highlights=cardHighlights(shown);
+  const category=categoryPath||[activeStore.catalogOffer?.department,activeStore.catalogOffer?.family].filter(Boolean).map(v=>v!.replace(/(^|[ -])\p{L}/gu,c=>c.toUpperCase())).join(' > ');
+  const selectHighlight=(o:CardOffer)=>{setSelectedKey(o.key);if(onExpand&&!expanded)onExpand(p);};
   const dynamicStores=sortedOffers(currentSize.stores);
   const chooseFilter=(field:Facet,value:string)=>{
     const transition=transitionCardFilters(offers,actualFilters,field,value,filterPriority);
@@ -190,13 +246,14 @@ export function GroceryCard({
     const labels=(f:CardFilters)=>fields.filter(k=>f[k]).map(k=>fieldLabel[k]+': '+facetLabel(offers,k,f[k])).join(' · ');
     const cleared=transition.cleared.map(k=>fieldLabel[k]+' ('+facetLabel(offers,k,transition.requested[k])+')').join(', ');
     setFilterNotice(transition.cleared.length?`No offers match ${labels(transition.requested)}. Cleared ${cleared}. Showing ${labels(transition.filters)||'all offers'} instead.`:'');
-    setFilters(transition.filters);setFilterPriority([field,...filterPriority.filter(k=>k!==field)]);setHoveredKey(null);setShowMore(false);
+    setFilters(transition.filters);setFilterPriority([field,...filterPriority.filter(k=>k!==field)]);setHoveredKey(null);
     if(onExpand&&!expanded)onExpand(p);
     if(!matches.some(o=>o.key===current.key))setSelectedKey(matches[0].key);else setSelectedKey(current.key);
   };
   const displayImage=activeStore.image_url||'';
   const storeCount=shown.length;
-  const windowed=offerWindow(shown,storeCols,showMore);
+  const canExpand=shown.length>storeCols*storeRows;
+  const scrollHeight=storeRows*rowPixels+Math.max(0,storeRows-1)*6;
   const isDense=storeCount>3||offers.length>4;
   const sameMerchant=new Map<string,number>();
   const merchantChoice=(o:CardOffer)=>JSON.stringify([o.offer.name.toLowerCase(),o.values.brand,o.values.country,o.values.size]);
@@ -217,7 +274,7 @@ export function GroceryCard({
         overflow: 'visible'
       }}
     >
-      <div className="gcard__product" style={{ alignItems: isDense ? 'flex-start' : 'center' }}>
+      <div ref={productColumn} className="gcard__product" style={{ alignItems: isDense ? 'flex-start' : 'center' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flexShrink: 0, alignItems: 'stretch' }}>
           <a
             href={safeUrl(activeStore.url)||undefined}
@@ -253,6 +310,7 @@ export function GroceryCard({
               <HeartIcon size={16} filled={wished} />
             </button>
           </div>
+          {category&&<div className={styles.categoryPath} title={category}>{category}</div>}
         </div>
 
         <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column' }}>
@@ -294,7 +352,7 @@ export function GroceryCard({
         </div>
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
+      <div ref={priceColumn} style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <div style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.035em', lineHeight: 1.1, fontVariantNumeric: 'tabular-nums' }}>
             {inr(activeStore.price)}
@@ -310,33 +368,37 @@ export function GroceryCard({
         </div>
         {activeStore.listing_title && <div style={{fontSize:11,color:"var(--faint)",overflowWrap:"anywhere"}}>{activeStore.listing_title}</div>}
         <div style={{fontSize:11,color:"var(--faint)",overflowWrap:"anywhere"}}>{definedAttributes(current,{brand:"",country:"",size:""}).join(" · ")}</div><CardStockLabel store={activeStore}/>
+        {(showCheapest||showBestValue)&&<div className={styles.highlights}>
+          {showCheapest&&<HighlightTile kind="cheapest" offer={highlights.cheapest} selected={highlights.cheapest?.key===current.key} onSelect={()=>{if(highlights.cheapest)selectHighlight(highlights.cheapest);}}/>}
+          {showBestValue&&<HighlightTile kind="best" offer={highlights.best} selected={highlights.best?.key===current.key} onSelect={()=>{if(highlights.best)selectHighlight(highlights.best);}}/>}
+        </div>}
       </div>
 
       <div className={styles.retailers} style={{minWidth:0,width:'100%'}}>
-        <div className="row" style={{justifyContent:'space-between',gap:5,flexWrap:'wrap',marginBottom:8}}>
+        <div ref={retailerHeader} className="row" style={{justifyContent:'space-between',gap:5,flexWrap:'wrap',marginBottom:8}}>
           <span style={{fontSize:10,fontWeight:700,letterSpacing:'0.04em',color:'var(--green)'}}>{storeCount===1?'RETAILER OFFER':storeCount+' RETAILER OFFERS'}</span>
-          <label className={styles.sort}>Sort by: <select value={cardSort} onChange={e=>{setSelectedKey(current.key);setCardSort(e.target.value as CardSort);setShowMore(false);setHoveredKey(null);}}>
+          <label className={styles.sort}>Sort by: <select value={cardSort} onChange={e=>{setSelectedKey(current.key);setCardSort(e.target.value as CardSort);setHoveredKey(null);}}>
             <option value="relevance">Relevance</option><option value="brand">Brand</option>
             <option value="price-asc">Price (low to high)</option><option value="price-desc">Price (high to low)</option>
             <option value="unit">Unit price (low to high)</option><option value="country">Country of origin</option>
             <option value="size">Size</option><option value="retailer">Retailer</option>
           </select></label>
         </div>
-        <div ref={retailerGrid} className={styles.retailerGrid} style={{gridTemplateColumns:`repeat(${storeCols}, minmax(0, 1fr))`}}>
-          {windowed.items.map(o=>{
+        <div ref={retailerGrid} className={`${styles.retailerGrid} ${!showMore?styles.scrollOffers:''}`} style={{gridTemplateColumns:`repeat(${storeCols}, minmax(0, 1fr))`,gridAutoRows:canExpand&&!showMore?rowPixels:undefined,maxHeight:showMore?undefined:scrollHeight}} aria-label="Retailer offers" tabIndex={canExpand&&!showMore?0:undefined} onScroll={()=>setHoveredKey(null)}>
+          {shown.map(o=>{
             const s=o.offer,selected=o.key===current.key,hovered=hoveredKey===o.key,isOut=displayStock(s)===false;
             const attrs=definedAttributes(o,actualFilters);
             const unitPrice=readableUnitPrice(o);
             return <button type="button" key={o.key} className={`store ${selected?'store--selected':''}`}
               aria-pressed={selected} aria-label={[s.name,...attrs,inr(s.price),unitPrice==='—'?'Unit price unavailable':unitPrice,isOut?'Out of stock':displayStock(s)===true?'In stock':'Stock unknown'].join(', ')}
-              title={[s.name,s.listing_title,...attrs].join(' · ')} onClick={()=>{setSelectedKey(o.key);if(onExpand&&!expanded)onExpand(p);}}
+              title={[s.name,s.listing_title,...attrs,unitPrice==='—'?'Unit price unavailable':unitPrice].join(' · ')} onClick={()=>{setSelectedKey(o.key);if(onExpand&&!expanded)onExpand(p);}}
               onFocus={()=>setHoveredKey(o.key)} onBlur={()=>setHoveredKey(null)}
               onMouseEnter={()=>setHoveredKey(o.key)} onMouseLeave={()=>setHoveredKey(null)}
               style={{position:'relative',minWidth:0,width:'100%',boxSizing:'border-box',overflow:'visible',cursor:'pointer',
                 borderRadius:10,padding:'9px 6px',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:4,
                 border:selected?'2px solid var(--violet)':'1px solid var(--divider)',background:isOut?'#f0f0f0':selected?'var(--violet-light, var(--violet-wash))':'#fff',
                 opacity:isOut ? .72 : 1,boxShadow:hovered&&!selected?'0 2px 8px rgba(0,0,0,0.06)':undefined}}>
-              {hovered&&<span style={{position:'absolute',bottom:'calc(100% + 6px)',left:'50%',transform:'translateX(-50%)',
+              {hovered&&<span style={{position:'absolute',...(showMore?{bottom:'calc(100% + 6px)'}:{top:2}),left:'50%',transform:'translateX(-50%)',
                 background:'#1F1D1A',color:'#fff',fontSize:11,fontWeight:600,padding:'4px 8px',borderRadius:6,
                 width:'max-content',maxWidth:'min(260px,70vw)',whiteSpace:'normal',pointerEvents:'none',zIndex:30}}>{unitPrice==='—'?'Unit price unavailable':unitPrice}</span>}
               <span className={styles.retailerName}>
@@ -348,11 +410,11 @@ export function GroceryCard({
               <CardStockLabel store={s}/>
             </button>;
           })}
-          {windowed.hasMore&&<button type="button" className={styles.more} aria-expanded={showMore} onClick={()=>setShowMore(v=>!v)}>{showMore?'Show less':`+${windowed.hidden} more`}{!showMore&&!windowed.items.some(o=>o.key===current.key)&&<small style={{display:'block'}}>Selected offer inside</small>}</button>}
+
         </div>
       </div>
 
-      <div style={{display:'grid',gap:6,minWidth:0,width:'100%'}}>
+      <div ref={actionColumn} style={{display:'grid',gap:6,minWidth:0,width:'100%'}}>
         {activeStore.importedOffer?.shared_page&&<small className="muted">Choose the matching variant at the retailer.</small>}
         <div className="row" style={{gap:6,justifyContent:'center',flexWrap:'wrap'}}>
           {activeStore.id&&<OfferHistoryIcon key={`history:${activeStore.id}`} id={activeStore.id}/>}
@@ -363,6 +425,7 @@ export function GroceryCard({
         <div style={{ display: 'flex', gap: 8, flexWrap:'wrap', marginTop: isDense ? 10 : 12, width: '100%' }}>
           <BasketControl item={basketItem}/><BuyLink store={activeStore}/>
         </div>
+        {(canExpand||showMore)&&<button type="button" className={styles.expandOffers} data-offer-expand aria-expanded={showMore} onClick={()=>{setShowMore(v=>!v);setHoveredKey(null);if(showMore&&retailerGrid.current)retailerGrid.current.scrollTop=0;}}>{showMore?'Collapse offers':'Expand offers'} <span aria-hidden="true">{showMore?'⌃':'⌄'}</span></button>}
       </div>
     </article>
   );

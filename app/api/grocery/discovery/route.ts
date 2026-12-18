@@ -29,7 +29,7 @@ export async function GET(request:Request) {
     if(!q){const {data,error}=await legacy();if(error)throw error;return NextResponse.json({groups:buildDiscoverySuggestions(data as DiscoveryCatalog,'')});}
     else {
       const [found,old]=await Promise.all([
-        groupedRows(department?'':parsed.text,department?{...parsed.filters,nav:department}:parsed.filters,false,0,10,true),
+        groupedRows(department?'':parsed.text,department?{available_only:true,...parsed.filters,nav:department}:{available_only:true,...parsed.filters},false,0,10,true),
         constrained?Promise.resolve(null):legacy()
       ]);
       const data=old?.data;

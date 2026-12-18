@@ -1,0 +1,13 @@
+.sticky {
+  position:sticky;
+  top:70px;
+  z-index:20;
+  background:var(--surface,#f2f4f5);
+  padding:10px 0 6px;
+  border-bottom:1px solid var(--divider);
+  margin-bottom:12px;
+  max-height:48vh;
+  overflow-y:auto;
+  scrollbar-width:thin;
+}
+@media(max-width:640px){.sticky{top:60px;max-height:42vh;}}
