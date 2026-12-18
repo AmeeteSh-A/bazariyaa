@@ -24,9 +24,10 @@ const number=(a:number,b:number)=>a===b?0:a-b;
 const packValue=(o:CardOffer)=>o.pack.min??Infinity;
 const unitValue=(o:CardOffer)=>o.pack.min&&o.pack.unit&&['exact','approx'].includes(o.pack.kind)?o.offer.price/o.pack.min:Infinity;
 const dimension=(o:CardOffer)=>o.pack.min==null?'~':o.pack.unit||'~';
-export function orderCardOffers(offers:CardOffer[],mode:CardSort,pageSort?:string,selectedUnit?:string){
+export function orderCardOffers(offers:CardOffer[],mode:CardSort,pageSort?:string,selectedUnit?:string,prioritize=false){
   const base=sortCardOffers(offers,pageSort,selectedUnit);
-  if(mode==='relevance')return base.sort((a,b)=>Number(displayStock(a.offer)===false)-Number(displayStock(b.offer)===false));
+  const matches=(a:CardOffer,b:CardOffer)=>prioritize?Number(b.offer.catalogOffer?.browse_filter_match===true)-Number(a.offer.catalogOffer?.browse_filter_match===true):0;
+  if(mode==='relevance')return base.sort((a,b)=>matches(a,b)||Number(displayStock(a.offer)===false)-Number(displayStock(b.offer)===false));
   const by=(a:CardOffer,b:CardOffer)=>{
     switch(mode){
       case 'brand':return alpha(a.brand,b.brand);
@@ -40,7 +41,7 @@ export function orderCardOffers(offers:CardOffer[],mode:CardSort,pageSort?:strin
       default:return 0;
     }
   };
-  return base.sort(by);
+  return base.sort((a,b)=>matches(a,b)||by(a,b));
 }
 export function retailerLogoKey(name:string){
   return name.toLowerCase().trim().replace(/^www\./,'').replace(/\.(?:com|ae)(?:\.ae)?$/,'').replace(/[^a-z0-9]/g,'');

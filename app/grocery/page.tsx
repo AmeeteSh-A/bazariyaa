@@ -89,6 +89,7 @@ export default async function Page({
   }
 
   if (get('stock') === '1'||get('stock') === '0') filters.available_only=get('stock')==='1';
+  if(get('others')==='1')filters.show_others=true;
   if(get('organic')==='0')filters.organic=false;
   for(const [param,key] of [['qmin','quantity_min'],['qmax','quantity_max'],['preferred','preferred_quantity']]){
     const raw=get(param),n=Number(raw);if(raw&&Number.isFinite(n)&&n>0&&n<=1000000)filters[key]=n;
@@ -203,8 +204,8 @@ export default async function Page({
 
   const parsed = parseGroceryQuery(q);
   const family = get('nav') || activeNavigation;
-  const hasConstraints = Object.keys(filters).some(k => !['nav','sort','available_only'].includes(k))
-    || Object.keys(searchResults?.interpreted?.filters || parsed.filters).some(k=>!['nav','sort','available_only'].includes(k)) || !!parsed.error;
+  const hasConstraints = Object.keys(filters).some(k => !['nav','sort','available_only','show_others'].includes(k))
+    || Object.keys(searchResults?.interpreted?.filters || parsed.filters).some(k=>!['nav','sort','available_only','show_others'].includes(k)) || !!parsed.error;
   const relatedFamily = !searchError && !exact && !hasConstraints
     && isFamilyPath(rows, family)
     && (!q || exactFamilyPath(rows, searchResults?.interpreted?.product_query || q) === family)

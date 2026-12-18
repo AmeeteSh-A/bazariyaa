@@ -15,7 +15,7 @@ export function cardOffers(variants:GroceryVariant[]):CardOffer[]{
   const fallback={title:offer.listing_title,quantity_kind:size.size_unit!=='unknown'?'exact':'unknown',quantity_min:size.size_value||null,quantity_max:size.size_value||null,quantity_unit:size.size_unit};
   const pack=listedPack(source||fallback);
   const brand=displayBrand(offer.catalogOffer?.display_brand||variant.brand||source?.brand,offer.name);
-  const country=listedOrigin({origin:offer.origin||variant.origin,source_origin:source?.source_origin,display_origin:offer.catalogOffer?.display_origin,title:offer.listing_title,brand:source?.brand||variant.brand,department:offer.catalogOffer?.department,family:offer.catalogOffer?.family},true).country||'Unspecified';
+  const country=offer.catalogOffer?.filter_origin??listedOrigin({origin:offer.origin||variant.origin,source_origin:source?.source_origin,display_origin:offer.catalogOffer?.display_origin,title:offer.listing_title,brand:source?.brand||variant.brand,department:offer.catalogOffer?.department,family:offer.catalogOffer?.family},true).country??'Unspecified';
   return {key:offer.id||`${vi}:${si}:${oi}:${offer.url}`,offer,variant,size,brand,country,pack,facetPack:pack,values:{brand:canonical(brand),country:canonical(country),size:pack.key}};
  })));
  // Presentation buckets are separate from the original seller quantity.

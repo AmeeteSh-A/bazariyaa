@@ -61,6 +61,14 @@ export function extractEntities(raw:string,retailers:string[],brands:string[],fa
   }
   for(const e of entries){
     const pattern=matches(e);if(!pattern.test(text))continue;
+    // An unmarked, unambiguous country qualifier must not become a legacy
+    // retailer/brand field. Explicit brand/retailer markers were handled above.
+    if(browse){
+      const country=extractBrowseOrigin(text);
+      if(country.origin&&(text===e.alias&&country.text===''||
+        text.startsWith(e.alias+' ')&&country.text===text.slice(e.alias.length).trim()||
+        text.endsWith(' '+e.alias)&&country.text===text.slice(0,-e.alias.length).trim()))continue;
+    }
     if(e.kind==='brand'&&(familyNames.has(e.alias.split(' ').sort().join(' '))||e.alias.length<3||['fresh','organic','green','red','gold','low fat','full fat'].includes(e.alias)))continue;
     // Ambiguous aliases are left as product terms; explicit markers can resolve retailer vs brand.
     const span=text.match(pattern)![0].trim();
@@ -146,12 +154,21 @@ export function parseGroceryQuery(raw: string, mode: 'browse' | 'list' = 'browse
   }
   // Resolve only catalogue-backed names, including joined/spaced domain aliases.
   // Explicit "from" or "brand" disambiguates names that occur in both vocabularies.
+  // Explicit country qualifiers take precedence over catalogue brand aliases.
+  // Otherwise a legacy brand named "United States" can consume the country
+  // and leave the word "from" in the product query.
+  if(mode==='browse'){
+    const explicitOrigin=extractBrowseOrigin(normalizeText(text),true);
+    if(explicitOrigin.error)return {original,text:'',filters,error:explicitOrigin.error};
+    if(explicitOrigin.origin){text=explicitOrigin.text;filters.origin=explicitOrigin.origin;}
+  }
   const resolved=extractEntities(text,retailers,brands,families,mode==='browse');
   if(resolved.error)return {original,text:'',filters,error:resolved.error};
   text=resolved.text; Object.assign(filters,resolved.filters);
   if(mode==='browse'){
     const origin=extractBrowseOrigin(text);
     if(origin.error)return {original,text:'',filters,error:origin.error};
+    if(origin.origin&&filters.origin&&origin.origin!==filters.origin)return {original,text:'',filters,error:'Choose one country of origin per search.'};
     text=origin.text;if(origin.origin)filters.origin=origin.origin;
     if(/\b(?:in stock only|in stock|available only|available now)\b/.test(text)){filters.available_only=true;text=text.replace(/\b(?:in stock only|in stock|available only|available now)\b/g,' ');}
     if(/\b(?:include out of stock|all stock)\b/.test(text)){filters.available_only=false;text=text.replace(/\b(?:include out of stock|all stock)\b/g,' ');}

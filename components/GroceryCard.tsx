@@ -158,7 +158,8 @@ export function GroceryCard({
   selectedListing,
   categoryPath,
   showCheapest=false,
-  showBestValue=false
+  showBestValue=false,
+  showOthers=false
 }: {
   p: PostgresGroceryProduct;
   preferredBrand?: string | null;
@@ -173,11 +174,12 @@ export function GroceryCard({
   categoryPath?:string;
   showCheapest?:boolean;
   showBestValue?:boolean;
+  showOthers?:boolean;
 }) {
   const { wishes, toggleWish } = useCart();
   const offers=useMemo(()=>cardOffers(p.variants),[p.variants]);
-  const initial=useMemo(()=>initialCardFilters(offers,preferredBrand,preferredQuantity,packPattern,selectedListing,preferredOrigin),
-    [offers,preferredBrand,preferredQuantity?.value,preferredQuantity?.unit,packPattern,selectedListing,preferredOrigin]);
+  const initial=useMemo(()=>initialCardFilters(offers,showOthers?null:preferredBrand,showOthers?null:preferredQuantity,showOthers?null:packPattern,selectedListing,showOthers?null:preferredOrigin),
+    [offers,preferredBrand,preferredQuantity?.value,preferredQuantity?.unit,packPattern,selectedListing,preferredOrigin,showOthers]);
   const [filters,setFilters]=useState(initial);
   const [filterPriority,setFilterPriority]=useState<Facet[]>(fields);
   const [filterNotice,setFilterNotice]=useState('');
@@ -205,7 +207,7 @@ export function GroceryCard({
       const header=retailerHeader.current;
       const headerHeight=header?header.getBoundingClientRect().height+parseFloat(getComputedStyle(header).marginBottom||'0'):0;
       const computed=getComputedStyle(grid);
-      const rowHeight=parseFloat(computed.getPropertyValue('--offer-row-height'))||120;
+      const rowHeight=(parseFloat(computed.getPropertyValue('--offer-row-height'))||120)+(showOthers?15:0);
       const gap=parseFloat(computed.rowGap)||6;
       const stacked=window.matchMedia('(max-width: 1180px)').matches;
       const rows=visibleOfferRows(height,headerHeight,rowHeight,gap,cols,stacked);
@@ -222,26 +224,27 @@ export function GroceryCard({
     const observer=new ResizeObserver(measure);
     for(const el of [grid,retailerHeader.current,productColumn.current,priceColumn.current,actionColumn.current])if(el)observer.observe(el);
     return ()=>{observer.disconnect();window.removeEventListener('resize',measure);};
-  },[p.key,offers.length]);
+  },[p.key,offers.length,showOthers]);
   useEffect(()=>{
     setFilters(initial);setFilterPriority(fields);setFilterNotice('');setSelectedKey(selectedListing||'');setHoveredKey(null);
   },[p.key,initial,selectedListing]);
-  const visibleOffers=useMemo(()=>orderCardOffers(filterCardOffers(offers,filters),cardSort,sort,unit),[offers,filters,cardSort,sort,unit]);
-  const active=visibleOffers.find(o=>o.key===selectedKey)||visibleOffers[0];
+  const visibleOffers=useMemo(()=>orderCardOffers(filterCardOffers(offers,filters),cardSort,sort,unit,showOthers),[offers,filters,cardSort,sort,unit,showOthers]);
+  const active=visibleOffers.find(o=>o.key===selectedKey)||(showOthers&&preferredQuantity?visibleOffers.find(o=>o.offer.catalogOffer?.browse_filter_match===true&&matchPreferred(o,preferredQuantity,packPattern)):undefined)||visibleOffers[0];
   // A new search may change the offered values before the reset effect runs.
   // Keep the card visible and let the effect reset its invalid filters.
   const actualFilters=active?filters:initial;
-  const current=active||orderCardOffers(filterCardOffers(offers,initial),cardSort,sort,unit)[0];
+  const current=active||orderCardOffers(filterCardOffers(offers,initial),cardSort,sort,unit,showOthers)[0];
   if(!current)return null;
-  const shown=active?visibleOffers:orderCardOffers(filterCardOffers(offers,initial),cardSort,sort,unit);
+  const shown=active?visibleOffers:orderCardOffers(filterCardOffers(offers,initial),cardSort,sort,unit,showOthers);
   const activeStore=current.offer,currentVariant=current.variant,currentSize=current.size;
-  const highlights=cardHighlights(shown);
+  const groupMatches=offers.some(o=>o.offer.catalogOffer?.browse_filter_match===true);
+  const highlights=cardHighlights(showOthers?shown.filter(o=>o.offer.catalogOffer?.browse_filter_match===true):shown);
   const category=categoryPath||[activeStore.catalogOffer?.department,activeStore.catalogOffer?.family].filter(Boolean).map(v=>v!.replace(/(^|[ -])\p{L}/gu,c=>c.toUpperCase())).join(' > ');
   const selectHighlight=(o:CardOffer)=>{setSelectedKey(o.key);if(onExpand&&!expanded)onExpand(p);};
   const dynamicStores=sortedOffers(currentSize.stores);
   const chooseFilter=(field:Facet,value:string)=>{
     const transition=transitionCardFilters(offers,actualFilters,field,value,filterPriority);
-    const matches=orderCardOffers(filterCardOffers(offers,transition.filters),cardSort,sort,unit);
+    const matches=orderCardOffers(filterCardOffers(offers,transition.filters),cardSort,sort,unit,showOthers);
     if(!matches.length)return;
     const labels=(f:CardFilters)=>fields.filter(k=>f[k]).map(k=>fieldLabel[k]+': '+facetLabel(offers,k,f[k])).join(' · ');
     const cleared=transition.cleared.map(k=>fieldLabel[k]+' ('+facetLabel(offers,k,transition.requested[k])+')').join(', ');
@@ -271,7 +274,8 @@ export function GroceryCard({
       className={`card card--hover gcard ${styles.cardLayout}`}
       style={{
         alignItems: isDense ? 'start' : 'center',
-        overflow: 'visible'
+        overflow: 'visible',
+        ...(showOthers&&groupMatches?{borderColor:'#86bca5'}:{})
       }}
     >
       <div ref={productColumn} className="gcard__product" style={{ alignItems: isDense ? 'flex-start' : 'center' }}>
@@ -317,6 +321,7 @@ export function GroceryCard({
           <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <h3 className="gcard__title" style={{ margin: 0 }}>{onExpand?<button type="button" onClick={()=>{if(!expanded)onExpand(p);}} style={{font:"inherit",color:"inherit",background:"none",border:0,padding:0,cursor:"pointer",textAlign:"left"}}>{p.title}</button>:p.title}</h3>
           </div>
+          {showOthers&&<span style={{fontSize:11,fontWeight:600,color:groupMatches?'#197451':'var(--faint)',marginTop:5}}>{groupMatches?'Matches filters':'Other result · outside filters'}</span>}
           <div aria-label="Filter retailer offers" style={{display:'grid',gap:9,marginTop:10,minWidth:0}}>
             {fields.map(field=><div key={field} role="group" aria-label={fieldLabel[field]} style={{display:'grid',gap:4,minWidth:0}}>
               <span style={{fontSize:11,fontWeight:600,color:'var(--faint)'}}>{fieldLabel[field]}</span>
@@ -387,6 +392,7 @@ export function GroceryCard({
         <div ref={retailerGrid} className={`${styles.retailerGrid} ${!showMore?styles.scrollOffers:''}`} style={{gridTemplateColumns:`repeat(${storeCols}, minmax(0, 1fr))`,gridAutoRows:canExpand&&!showMore?rowPixels:undefined,maxHeight:showMore?undefined:scrollHeight}} aria-label="Retailer offers" tabIndex={canExpand&&!showMore?0:undefined} onScroll={()=>setHoveredKey(null)}>
           {shown.map(o=>{
             const s=o.offer,selected=o.key===current.key,hovered=hoveredKey===o.key,isOut=displayStock(s)===false;
+            const matchesFilters=o.offer.catalogOffer?.browse_filter_match===true;
             const attrs=definedAttributes(o,actualFilters);
             const unitPrice=readableUnitPrice(o);
             return <button type="button" key={o.key} className={`store ${selected?'store--selected':''}`}
@@ -396,7 +402,7 @@ export function GroceryCard({
               onMouseEnter={()=>setHoveredKey(o.key)} onMouseLeave={()=>setHoveredKey(null)}
               style={{position:'relative',minWidth:0,width:'100%',boxSizing:'border-box',overflow:'visible',cursor:'pointer',
                 borderRadius:10,padding:'9px 6px',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:4,
-                border:selected?'2px solid var(--violet)':'1px solid var(--divider)',background:isOut?'#f0f0f0':selected?'var(--violet-light, var(--violet-wash))':'#fff',
+                border:selected?'2px solid var(--violet)':showOthers&&matchesFilters?'1px solid #86bca5':'1px solid var(--divider)',background:isOut?'#f0f0f0':selected?'var(--violet-light, var(--violet-wash))':'#fff',
                 opacity:isOut ? .72 : 1,boxShadow:hovered&&!selected?'0 2px 8px rgba(0,0,0,0.06)':undefined}}>
               {hovered&&<span style={{position:'absolute',...(showMore?{bottom:'calc(100% + 6px)'}:{top:2}),left:'50%',transform:'translateX(-50%)',
                 background:'#1F1D1A',color:'#fff',fontSize:11,fontWeight:600,padding:'4px 8px',borderRadius:6,
@@ -408,6 +414,7 @@ export function GroceryCard({
               {(sameMerchant.get(merchantChoice(o))||0)>1&&<span className={styles.retailerAttr} title={s.listing_title}>{s.listing_title}</span>}
               <span className="store__price" style={{fontVariantNumeric:'tabular-nums',...(isOut?{textDecoration:'line-through',color:'var(--faint)'}:{})}}>{inr(s.price)}</span>
               <CardStockLabel store={s}/>
+              {showOthers&&<span style={{fontSize:10,fontWeight:600,color:matchesFilters?'#197451':'var(--faint)'}}>{matchesFilters?'Matches filters':'Outside filters'}</span>}
             </button>;
           })}
 

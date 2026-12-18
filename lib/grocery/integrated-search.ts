@@ -3,7 +3,7 @@ import {parseGroceryQuery,correctedDisplay,groceryWord,normalizeText,type Parsed
 import {broadDepartment,type BrowseRow} from './navigation';
 import {groupedSection,type GroupedRow} from './grouped-shape';
 import {stockStatus} from './stock-status';
-import {effectiveFilterState,stripOverriddenTerms,type FilterParam} from './filter-state';
+import {effectiveFilterState,stripOverriddenTerms,hasRelaxableFilters,type FilterParam} from './filter-state';
 type Options={exact?:boolean;filters?:GroceryFilters;overrides?:FilterParam[];defaultAvailable?:boolean;offset?:number;limit?:number;autocomplete?:boolean;importedNav?:string};
 type Entry<T>={expires:number;promise:Promise<T>};
 function singleFlight<T>(cache:Map<string,Entry<T>>,key:string,ttl:number,load:()=>Promise<T>):Promise<T>{
@@ -60,7 +60,9 @@ export async function parseCatalogQuery(query:string,mode:'browse'|'list'='brows
 export async function searchIntegratedGroceries(query:string,options:Options={}){
  const parsed=await parseCatalogQuery(query);if(parsed.error)throw Error(parsed.error);
  const filters=effectiveFilterState(parsed.filters,options.filters,options.overrides,options.defaultAvailable);
- const productText=stripOverriddenTerms(parsed.text,parsed.filters,options.overrides||[]);
+ if(!hasRelaxableFilters(filters))delete filters.show_others;
+ const stripped=stripOverriddenTerms(parsed.text,parsed.filters,filters.show_others?[...(options.overrides||[]),'form','phrase']:options.overrides||[]);
+ const productText=filters.show_others?(stripped||parsed.text):stripped;
  if(typeof filters.min_price==='number'&&typeof filters.max_price==='number'&&filters.min_price>filters.max_price)throw Error('Minimum price must not exceed maximum price.');
  if(typeof filters.quantity_min==='number'&&typeof filters.quantity_max==='number'&&filters.quantity_min>filters.quantity_max)throw Error('Minimum quantity must not exceed maximum quantity.');
  const department=broadDepartment(productText);if(department&&!filters.nav)filters.nav=department;

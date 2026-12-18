@@ -155,3 +155,16 @@
   .drawer { inset: 8px 8px 8px auto; width: calc(100vw - 16px); height: calc(100dvh - 16px); }
   .drawerBody { padding: 10px; }
 }
+
+/* Fixed filter rows; the inline card collapses to one rounded header. */
+.filterToggle { display:flex; align-items:center; justify-content:space-between; width:100%; color:var(--ink); font:inherit; font-weight:600; padding:4px 2px; cursor:pointer; border:0; background:transparent; text-align:left; }
+.filterArrow { display:grid; place-items:center; transform:rotate(90deg); transition:transform .2s ease; }
+.filterArrow[data-open='true'] { transform:rotate(-90deg); }
+.appliedMark { color:var(--violet); font-size:12px; font-weight:500; }
+.inlineCard .controls { margin-top:12px; }
+.controls { display:grid; grid-template-columns:minmax(0,1fr); gap:8px; align-items:stretch; }
+.controls .facet { display:grid; grid-template-columns:minmax(88px,1fr) minmax(0,2fr); align-items:center; gap:10px; padding:9px 12px; border:1px solid var(--border,#e7e5e4); border-radius:var(--r-tile,14px); }
+.controls .facet select { min-width:0; width:100%; max-width:100%; }
+.controls .rangeForm { display:flex; align-items:center; flex-wrap:wrap; padding:9px 12px; border:1px solid var(--border,#e7e5e4); border-radius:var(--r-tile,14px); }
+.controls .check { padding:8px 12px; white-space:normal; }
+.controls > button { justify-self:start; }

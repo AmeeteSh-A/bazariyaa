@@ -136,7 +136,7 @@ for(const [a2,a3,name,common,official,canonical] of countryRecords){
  for(const alias of [a2,a3,name,common,official,canonical])put(names,alias,canonical);
  for(const alias of [name,common,official,canonical])if(normal(alias).length>=4)put(fullNames,alias,canonical);
 }
-for(const [alias,country] of Object.entries({'UAE':'United Arab Emirates','U.A.E.':'United Arab Emirates','USA':'United States','U.S.A.':'United States','UK':'United Kingdom','RSA':'South Africa','KSA':'Saudi Arabia','Holland':'Netherlands','Newzealand':'New Zealand','Turkey':'Türkiye','Czech Republic':'Czechia','South Korea':'South Korea','Vietnam':'Vietnam'})){
+for(const [alias,country] of Object.entries({'UAE':'United Arab Emirates','U.A.E.':'United Arab Emirates','USA':'United States','U.S.A.':'United States','U.S.':'United States','UK':'United Kingdom','U.K.':'United Kingdom','RSA':'South Africa','KSA':'Saudi Arabia','Holland':'Netherlands','Newzealand':'New Zealand','Turkey':'Türkiye','Czech Republic':'Czechia','South Korea':'South Korea','Vietnam':'Vietnam'})){
  put(names,alias,country);put(fullNames,alias,country);
 }
 const countrySuffixes=[...fullNames.entries()].sort(([a],[b])=>b.length-a.length);

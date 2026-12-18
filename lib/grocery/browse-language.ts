@@ -1,4 +1,3 @@
-import {listedOrigin} from './retail-attributes';
 import {countryRecords} from './country-data';
 import type {GroceryFilters,Unit} from './query';
 
@@ -38,12 +37,31 @@ export function parseBrowseBounds(source:string):{text:string;filters:GroceryFil
  if(Number(filters.min_price??0)>Number(filters.max_price??Infinity))error='Minimum price must not exceed maximum price.';
  return {text,filters,...(error?{error}:{})};
 }
+// Match origin identities independently of product text. Unknown regional or
+// missing-data labels such as ME and NA must not become countries.
 const norm=(s:string)=>s.normalize('NFKD').replace(/\p{M}+/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+const queryNorm=(s:string)=>s.normalize('NFKC').toLowerCase().replace(/\p{M}+/gu,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+const unknownOrigins=new Set(['na','n a','me','gcc','unknown','unspecified','not available','none']);
 const aliases=new Map<string,string>();
-for(const [a2,a3,name,common,official,canonical] of countryRecords)for(const alias of [a2,a3,name,common,official,canonical]){const key=norm(alias);if(key&&!aliases.has(key))aliases.set(key,canonical);}
-for(const value of ['usa','uae','uk','ksa','holland','south africa','turkey','new zealand','newzealand']){const country=listedOrigin({origin:value}).country;if(country)aliases.set(value,country);}
-const entries=[...aliases].sort((a,b)=>b[0].length-a[0].length);
-export function extractBrowseOrigin(normalized:string):{text:string;origin?:string;error?:string}{
+const queryAliases=new Map<string,string>();
+function addOriginAlias(alias:string,canonical:string){
+ const key=norm(alias);if(!key||unknownOrigins.has(key))return;
+ if(!aliases.has(key))aliases.set(key,canonical);
+ for(const value of [key,queryNorm(alias)])if(value&&!queryAliases.has(value))queryAliases.set(value,canonical);
+}
+for(const [a2,a3,name,common,official,canonical] of countryRecords)for(const alias of [a2,a3,name,common,official,canonical])addOriginAlias(alias,canonical);
+for(const [alias,country] of Object.entries({
+ 'UAE':'United Arab Emirates','U.A.E.':'United Arab Emirates','USA':'United States','U.S.A.':'United States','U.S.':'United States','UK':'United Kingdom','U.K.':'United Kingdom','RSA':'South Africa','KSA':'Saudi Arabia','Holland':'Netherlands','Newzealand':'New Zealand','Turkey':'Türkiye','Czech Republic':'Czechia','South Korea':'South Korea','Vietnam':'Vietnam'
+}))addOriginAlias(alias,country);
+
+export function canonicalOriginFilter(value:string):string {
+ return aliases.get(norm(value))||value.trim();
+}
+
+const entries=[...queryAliases].sort((a,b)=>b[0].length-a[0].length);
+const unambiguousShort=new Set(['us','usa','uae','uk','ksa','rsa','u s a','u s','u a e','u k']);
+const ambiguousBare=new Set(['turkey','georgia','chad','jordan','guinea','jersey','congo','mali']);
+export function extractBrowseOrigin(normalized:string,explicitOnly=false):{text:string;origin?:string;error?:string}{
  let text=normalized;let origin:string|undefined;
  for(const [alias,country] of entries){
    const pattern=new RegExp('(?:^| )(?:country of origin|origin(?: from)?|made in|grown in|produced in|product of|from) +'+alias+'(?= |$)','g');
@@ -51,9 +69,11 @@ export function extractBrowseOrigin(normalized:string):{text:string;origin?:stri
    if(origin&&origin!==country)return {text,error:'Choose one country of origin per search.'};
    origin=country;text=text.replace(pattern,' ').trim().replace(/ +/g,' ');
  }
- // Bare terminal country qualifiers are allowed for unambiguous names, e.g. apple USA.
- if(!origin)for(const [alias,country] of entries){
-   if((alias.length<4&&!['usa','uae','uk','ksa'].includes(alias))||['turkey','georgia','chad','jordan','guinea','jersey','congo','mali'].includes(alias))continue;
+ // Bare country-only searches and terminal/prefix qualifiers are permitted
+ // for unambiguous names; ambiguous product words still need "origin/from".
+ if(!origin&&!explicitOnly)for(const [alias,country] of entries){
+   if((alias.length<4&&!unambiguousShort.has(alias))||ambiguousBare.has(alias))continue;
+   if(text===alias&&alias!=='china'){origin=country;text='';break;}
    if(text.endsWith(' '+alias)&&text.length>alias.length+1){origin=country;text=text.slice(0,-alias.length).trim();break;}
    if(text.startsWith(alias+' ')&&text.length>alias.length+1&&alias!=='china'){origin=country;text=text.slice(alias.length).trim();break;}
  }

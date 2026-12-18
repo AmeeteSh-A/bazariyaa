@@ -2,7 +2,7 @@ import { packLabel,type Offer } from './offer-types';
 import {exactOfferPack} from './comparison';
 import {stockStatus} from './stock-status';
 import type {PostgresGroceryProduct,GrocerySize,GroceryVariant,GroceryStore} from '@/components/GroceryCard';
-export type GroupedOffer=Offer & {department?:string;family?:string;display_group:string;comparison_group?:string;presentation_variant?:string|null;display_brand:string;display_form:string;display_origin:string|null;display_variety:string|null;display_variant:string;name_key:string;exact_pack:boolean;recent_stock:boolean|null;preferred_pack:boolean|null;organic_evidence:boolean};
+export type GroupedOffer=Offer & {department?:string;family?:string;display_group:string;comparison_group?:string;presentation_variant?:string|null;display_brand:string;display_form:string;display_origin:string|null;display_variety:string|null;display_variant:string;name_key:string;exact_pack:boolean;recent_stock:boolean|null;preferred_pack:boolean|null;organic_evidence:boolean;browse_filter_match?:boolean;filter_origin?:string|null};
 export type GroupedRow={key:string;title:string;offers:GroupedOffer[]};
 const text=(v:unknown)=>String(v??'').trim();
 export function groupedSection(row:GroupedRow):PostgresGroceryProduct{
@@ -12,7 +12,7 @@ export function groupedSection(row:GroupedRow):PostgresGroceryProduct{
   if(seen.has(o.offer_id))throw Error('Duplicate retailer offer in group');seen.add(o.offer_id);
   if(o.display_group!==row.key)throw Error('Incorrect group membership');
   const imported=o.catalog_kind==='additional',brand=text(o.display_brand)||'Unknown',name=text(o.presentation_variant)||text(o.display_variant)||o.title,form=text(o.display_form)||'unknown';
-  const origin=text(o.display_origin),variety=text(o.display_variety);
+  const origin=text(o.filter_origin??o.display_origin),variety=text(o.display_variety);
   // Keep uncertain attributes in a separate variant; no automatic equivalence claim.
   const displayBrandKey=['generic','unbranded','n/a','na','-'].includes(brand.toLowerCase())?'generic':brand.toLowerCase();
   const vk=JSON.stringify([displayBrandKey,name.toLowerCase(),form,origin.toLowerCase(),variety.toLowerCase(),!!o.organic_evidence]);
