@@ -454,9 +454,12 @@ export default function GrocerySearch({
                 const open=expandedSection?.key===p.key;
                 // Use the same reviewed taxonomy as the sidebar, not title matching.
                 const path=(groupPaths[String(p.key).toLowerCase()]||'').split('|').filter(Boolean).slice(0,2);
-                const categoryPath=path.map((part,i)=>navigation.find(n=>n.id===path.slice(0,i+1).join('|'))?.label||part).join(' > ');
+                const categoryBreadcrumbs=path.map((part,i)=>{
+                  const id=path.slice(0,i+1).join('|');
+                  return {path:id,label:navigation.find(n=>n.id===id)?.label||part};
+                });
                 return <div key={p.key} style={{display:'grid',gap:12,minWidth:0}}>
-                  <GroceryCard p={p} categoryPath={categoryPath} showCheapest={showCheapest} showBestValue={showBestValue} showOthers={showOthers} preferredBrand={filterValues(effective.brand).length===1?filterValues(effective.brand)[0]:null} preferredOrigin={filterValues(effective.origin).length===1?filterValues(effective.origin)[0]:null} sort={sort} unit={selectedUnit}
+                  <GroceryCard p={p} categoryBreadcrumbs={categoryBreadcrumbs} onNavigateCategory={navigateCategory} showCheapest={showCheapest} showBestValue={showBestValue} showOthers={showOthers} preferredBrand={filterValues(effective.brand).length===1?filterValues(effective.brand)[0]:null} preferredOrigin={filterValues(effective.origin).length===1?filterValues(effective.origin)[0]:null} sort={sort} unit={selectedUnit}
                     preferredQuantity={preferredQuantity} packPattern={packPattern} selectedListing={params.get('listing')||undefined} expanded={open} onExpand={handleExpandProduct}/>
                 </div>;
               })}

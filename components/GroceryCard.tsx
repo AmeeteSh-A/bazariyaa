@@ -156,7 +156,8 @@ export function GroceryCard({
   expanded,
   onExpand,
   selectedListing,
-  categoryPath,
+  categoryBreadcrumbs,
+  onNavigateCategory,
   showCheapest=false,
   showBestValue=false,
   showOthers=false
@@ -171,7 +172,8 @@ export function GroceryCard({
   expanded?: boolean;
   onExpand?: (p: PostgresGroceryProduct) => void;
   selectedListing?:string;
-  categoryPath?:string;
+  categoryBreadcrumbs?:{path:string;label:string}[];
+  onNavigateCategory?:(path:string)=>void;
   showCheapest?:boolean;
   showBestValue?:boolean;
   showOthers?:boolean;
@@ -239,7 +241,13 @@ export function GroceryCard({
   const activeStore=current.offer,currentVariant=current.variant,currentSize=current.size;
   const groupMatches=offers.some(o=>o.offer.catalogOffer?.browse_filter_match===true);
   const highlights=cardHighlights(showOthers?shown.filter(o=>o.offer.catalogOffer?.browse_filter_match===true):shown);
-  const category=categoryPath||[activeStore.catalogOffer?.department,activeStore.catalogOffer?.family].filter(Boolean).map(v=>v!.replace(/(^|[ -])\p{L}/gu,c=>c.toUpperCase())).join(' > ');
+  const department=activeStore.catalogOffer?.department;
+  const family=activeStore.catalogOffer?.family;
+  const categoryLabel=(value:string)=>value.replace(/(^|[ -])\p{L}/gu,c=>c.toUpperCase());
+  const breadcrumbs=categoryBreadcrumbs?.length?categoryBreadcrumbs:[
+    ...(department?[{path:department,label:categoryLabel(department)}]:[]),
+    ...(family?[{path:department?department+'|'+family:'',label:categoryLabel(family)}]:[]),
+  ];
   const selectHighlight=(o:CardOffer)=>{setSelectedKey(o.key);if(onExpand&&!expanded)onExpand(p);};
   const dynamicStores=sortedOffers(currentSize.stores);
   const chooseFilter=(field:Facet,value:string)=>{
@@ -314,7 +322,16 @@ export function GroceryCard({
               <HeartIcon size={16} filled={wished} />
             </button>
           </div>
-          {category&&<div className={styles.categoryPath} title={category}>{category}</div>}
+          {breadcrumbs.length>0&&<nav className={styles.categoryPath} aria-label="Product category">
+            {breadcrumbs.map((crumb,i)=><span key={i}>
+              {i>0&&<span aria-hidden="true">{' > '}</span>}
+              {crumb.path?<a href={'/grocery?'+new URLSearchParams({nav:crumb.path}).toString()} onClick={e=>{
+                if(!onNavigateCategory||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;
+                e.preventDefault();
+                onNavigateCategory(crumb.path);
+              }}>{crumb.label}</a>:crumb.label}
+            </span>)}
+          </nav>}
         </div>
 
         <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column' }}>
