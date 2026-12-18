@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {filterOverrides,filterParamKeys,hasRelaxableFilters,type FilterParam} from '@/lib/grocery/filter-state';
 import filterStyles from './GrocerySearch.module.css';
+import {filterValues,isMultiFilterKey} from '@/lib/grocery/filter-values';
+import MultiFacetSelect from '@/components/MultiFacetSelect';
 import { GroceryCard, type PostgresGroceryProduct } from '@/components/GroceryCard';
 import { OfferHistoryDialog } from '@/components/OfferHistory';
 import { isBrowseId, offerHref } from '@/lib/grocery/offer-types';
@@ -152,13 +154,13 @@ export default function GrocerySearch({
 
   useEffect(() => {
     setSearchQuery(params.get('q') || '');
-    setActiveBrand(String(searchResults?.interpreted?.filters?.brand||'All'));
+    setActiveBrand(filterValues(searchResults?.interpreted?.filters?.brand).join(' / ')||'All');
     setActiveType(String(searchResults?.interpreted?.filters?.type||'All'));
     setSort((searchResults?.interpreted?.filters?.sort as Sort) || (params.get('sort') as Sort) || (params.get('q') ? 'relevance' : 'price'));
     listRequest.current++;setIsProcessingList(false);setIsExtractingText(false);setModal(params.get('list') ? 'list' : null);
   }, [params]);
 
-  const updateUrl = (updates: Record<string, string | null>, options?: { scroll?: boolean }) => {
+  const updateUrl = (updates: Record<string, string | string[] | null>, options?: { scroll?: boolean }) => {
     const p = new URLSearchParams(params.toString());
     if ('q' in updates && !('prefix' in updates)) p.delete('prefix');
     if (!('offset' in updates) && Object.keys(updates).some(k => k !== 'expand')) p.delete('offset');
@@ -166,8 +168,9 @@ export default function GrocerySearch({
     Object.keys(updates).forEach(k=>{if(Object.hasOwn(filterParamKeys,k))overrides.add(k as FilterParam);});
     if(overrides.size)p.set('overrides',[...overrides].join(','));
     Object.entries(updates).forEach(([k, v]) => {
-      if (v && v !== 'All') p.set(k, v);
-      else p.delete(k);
+      p.delete(k);
+      if(Array.isArray(v)){for(const item of filterValues(v))p.append(k,item);}
+      else if(v&&v!=='All')p.set(k,v);
     });
     router.push(`/grocery?${p.toString()}`, { scroll: options?.scroll ?? !Object.keys(updates).some(k=>Object.hasOwn(filterParamKeys,k)) });
   };
@@ -297,6 +300,9 @@ export default function GrocerySearch({
               const options=facets[key]||[];
               const selected=key==='form'?selectedForm:key==='category'?filterValue(key).toLowerCase():filterValue(key);
               const optionLabel=(v:any)=>key==='category'?(navigation.find(n=>!n.parent&&n.id.toLowerCase()===String(v.value).toLowerCase())?.label||String(v.label||v.value).replace(/(^|[ -])\p{L}/gu,c=>c.toUpperCase())):v.label||v.value;
+              if(isMultiFilterKey(key))return <div className={filterStyles.facet} key={key}>
+                <span>{label}</span><MultiFacetSelect key={key} label={label} selected={filterValues(effective[key])} options={options.map((v:any)=>({value:String(v.value),label:String(optionLabel(v)),count:Number(v.count)}))} onApply={values=>updateUrl({[key]:values,expand:null})}/>
+              </div>;
               return <label className={filterStyles.facet} key={key}><span>{label}</span><select className="chip" value={selected} onChange={e=>updateUrl({[key]:e.target.value||null,expand:null})}>
                 <option value="">All</option>
                 {selected&&!options.some((v:any)=>v.value===selected)&&<option value={selected}>{selected} (0)</option>}
@@ -450,7 +456,7 @@ export default function GrocerySearch({
                 const path=(groupPaths[String(p.key).toLowerCase()]||'').split('|').filter(Boolean).slice(0,2);
                 const categoryPath=path.map((part,i)=>navigation.find(n=>n.id===path.slice(0,i+1).join('|'))?.label||part).join(' > ');
                 return <div key={p.key} style={{display:'grid',gap:12,minWidth:0}}>
-                  <GroceryCard p={p} categoryPath={categoryPath} showCheapest={showCheapest} showBestValue={showBestValue} showOthers={showOthers} preferredBrand={activeBrand==='All'?(searchResults?.interpreted?.filters?.brand||null):activeBrand} preferredOrigin={filterValue('origin')} sort={sort} unit={selectedUnit}
+                  <GroceryCard p={p} categoryPath={categoryPath} showCheapest={showCheapest} showBestValue={showBestValue} showOthers={showOthers} preferredBrand={filterValues(effective.brand).length===1?filterValues(effective.brand)[0]:null} preferredOrigin={filterValues(effective.origin).length===1?filterValues(effective.origin)[0]:null} sort={sort} unit={selectedUnit}
                     preferredQuantity={preferredQuantity} packPattern={packPattern} selectedListing={params.get('listing')||undefined} expanded={open} onExpand={handleExpandProduct}/>
                 </div>;
               })}

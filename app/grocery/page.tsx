@@ -7,6 +7,7 @@ import GrocerySearch from '@/views/GrocerySearch';
 import { searchIntegratedGroceries, groupedBrowseRows } from '@/lib/grocery/integrated-search';
 
 import {filterOverrides} from '@/lib/grocery/filter-state';
+import {isMultiFilterKey,filterSelection} from '@/lib/grocery/filter-values';
 import { parseGroceryQuery, type GroceryFilters } from '@/lib/grocery/query';
 import { exactFamilyPath, isFamilyPath } from '@/lib/grocery/discovery';
 
@@ -53,6 +54,7 @@ export default async function Page({
     'variety',
     'nav'
   ]) {
+    if(isMultiFilterKey(key)){const selection=filterSelection(params[key]);if(selection)filters[key]=selection;continue;}
     const value = get(key);
 
     if (
@@ -160,7 +162,7 @@ export default async function Page({
       ) {
         if (typeof value === 'string') {
           next.set(key, value);
-        }
+        } else if(Array.isArray(value)){for(const v of value)next.append(key,v);}
       }
 
       next.delete('expand');

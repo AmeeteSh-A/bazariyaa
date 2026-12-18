@@ -1,5 +1,6 @@
 import type {GroceryFilters} from './query';
 import {canonicalOriginFilter} from './browse-language';
+import {filterValues,filterSelection,multiFilterKeys} from './filter-values';
 export const filterParamKeys={
  brand:'brand',retailer:'retailer',category:'category',type:'type',form:'form',origin:'origin',variety:'variety',unit:'unit',
  min:'min_price',max:'max_price',organic:'organic',stock:'available_only',
@@ -17,7 +18,10 @@ export function effectiveFilterState(parsed:GroceryFilters,explicit:GroceryFilte
    if(param==='organic')delete result.organic_required;
    if(param==='preferred'||param==='punit')delete result.preferred_pack_pattern;
  }
- if(typeof result.origin==='string')result.origin=canonicalOriginFilter(result.origin);
+ for(const key of multiFilterKeys){
+  const selection=filterSelection(filterValues(result[key]).map(v=>key==='origin'?canonicalOriginFilter(v):v));
+  if(selection)result[key]=selection;else delete result[key];
+ }
  if(!('available_only' in result)&&defaultAvailable)result.available_only=true;
  if(!result.quantity_unit||(!result.quantity_min&&!result.quantity_max)){delete result.quantity_min;delete result.quantity_max;delete result.quantity_unit;}
  if(!result.preferred_quantity||!result.preferred_unit){delete result.preferred_quantity;delete result.preferred_unit;delete result.preferred_pack_pattern;}

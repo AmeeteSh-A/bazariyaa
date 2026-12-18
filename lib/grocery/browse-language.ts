@@ -61,21 +61,51 @@ export function canonicalOriginFilter(value:string):string {
 const entries=[...queryAliases].sort((a,b)=>b[0].length-a[0].length);
 const unambiguousShort=new Set(['us','usa','uae','uk','ksa','rsa','u s a','u s','u a e','u k']);
 const ambiguousBare=new Set(['turkey','georgia','chad','jordan','guinea','jersey','congo','mali']);
-export function extractBrowseOrigin(normalized:string,explicitOnly=false):{text:string;origin?:string;error?:string}{
- let text=normalized;let origin:string|undefined;
- for(const [alias,country] of entries){
-   const pattern=new RegExp('(?:^| )(?:country of origin|origin(?: from)?|made in|grown in|produced in|product of|from) +'+alias+'(?= |$)','g');
-   if(!pattern.test(text))continue;pattern.lastIndex=0;
-   if(origin&&origin!==country)return {text,error:'Choose one country of origin per search.'};
-   origin=country;text=text.replace(pattern,' ').trim().replace(/ +/g,' ');
+// Country phrases are matched longest-first, so e.g. Trinidad and Tobago
+// is one country, not a list. Connectors are removed only when followed by
+// another recognized country, leaving product and other filter text intact.
+const marker='(?:countr(?:y|ies) of origin|origins?(?: from)?|made in|grown in|produced in|product of|from)';
+const escapeRx=(s:string)=>s; // country aliases contain only letters, numbers and spaces
+const allowedBare=([alias]:[string,string])=>(alias.length>=4||unambiguousShort.has(alias))&&!ambiguousBare.has(alias);
+const explicitAliases=entries.map(([alias])=>escapeRx(alias)).join('|');
+const continuationAliases=entries.filter(([alias])=>alias.length>=4||unambiguousShort.has(alias)).map(([alias])=>escapeRx(alias)).join('|');
+const bareAliases=entries.filter(allowedBare).map(([alias])=>escapeRx(alias)).join('|');
+const connector=' +(?:and|or) +';
+const explicitStart=new RegExp('(?:^| )'+marker+' +(?:the +)?('+explicitAliases+')(?= |$)','g');
+const continuation=new RegExp('^ +(?:(?:and|or) +)?(?:'+marker+' +)?(?:the +)?('+continuationAliases+')(?= |$)');
+const bareChain='(?:'+bareAliases+')(?:'+connector+'(?:'+bareAliases+'))*';
+const bareEnd=new RegExp('(?:^| )('+bareChain+')$');
+const bareStart=new RegExp('^('+bareChain+')(?= |$)');
+const readCountryChain=(chain:string)=>{
+ const result:string[]=[];let rest=chain;
+ const first=new RegExp('^('+bareAliases+')(?= |$)');
+ const next=new RegExp('^'+connector+'('+bareAliases+')(?= |$)');
+ const initial=first.exec(rest);if(!initial)return result;
+ result.push(queryAliases.get(initial[1])!);rest=rest.slice(initial[0].length);
+ let m:RegExpExecArray|null;while((m=next.exec(rest))){result.push(queryAliases.get(m[1])!);rest=rest.slice(m[0].length);}
+ return result;
+};
+export function extractBrowseOrigin(normalized:string,explicitOnly=false):{text:string;origin?:string;origins:string[];error?:string}{
+ let text=normalized;const origins:string[]=[];
+ const add=(country:string)=>{if(!origins.includes(country))origins.push(country);};
+ // Repeated explicit markers and coordinated lists, in source order.
+ while(true){
+   explicitStart.lastIndex=0;const m=explicitStart.exec(text);if(!m)break;
+   let end=m.index+m[0].length;add(queryAliases.get(m[1])!);
+   let more:RegExpExecArray|null;
+   while((more=continuation.exec(text.slice(end)))){
+     add(queryAliases.get(more[1])!);end+=more[0].length;
+   }
+   text=(text.slice(0,m.index)+' '+text.slice(end)).trim().replace(/ +/g,' ');
  }
- // Bare country-only searches and terminal/prefix qualifiers are permitted
- // for unambiguous names; ambiguous product words still need "origin/from".
- if(!origin&&!explicitOnly)for(const [alias,country] of entries){
-   if((alias.length<4&&!unambiguousShort.has(alias))||ambiguousBare.has(alias))continue;
-   if(text===alias&&alias!=='china'){origin=country;text='';break;}
-   if(text.endsWith(' '+alias)&&text.length>alias.length+1){origin=country;text=text.slice(0,-alias.length).trim();break;}
-   if(text.startsWith(alias+' ')&&text.length>alias.length+1&&alias!=='china'){origin=country;text=text.slice(alias.length).trim();break;}
+ // Preserve previous bare-country behavior, extending it to explicit lists.
+ if(!origins.length&&!explicitOnly){
+   const tail=bareEnd.exec(text),head=bareStart.exec(text);
+   const found=tail&&(tail[1]!=='china'||tail[0]!==text)?tail:head&&head[1]!=='china'?head:null;
+   if(found){
+     for(const v of readCountryChain(found[1]))add(v);
+     if(origins.length)text=(text.slice(0,found.index)+' '+text.slice(found.index+found[0].length)).trim().replace(/ +/g,' ');
+   }
  }
- return {text,origin};
+ return {text,origin:origins[0],origins};
 }
