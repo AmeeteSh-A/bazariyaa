@@ -79,3 +79,38 @@
 @media (prefers-reduced-motion: reduce) {
   .branch, .chevron, .row { transition: none; }
 }
+
+/* Independent search-match annotations; active navigation remains violet. */
+.matchCount {
+  margin-left: auto;
+  flex: 0 0 auto;
+  border-radius: 7px;
+  background: #eaf5ee;
+  color: #216541;
+  padding: 3px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.matchCount[data-other-only="true"] {
+  background: #eeeeef;
+  color: #595963;
+}
+.matchLegend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 0 12px 8px;
+  color: var(--muted, #666);
+  font-size: 11px;
+}
+.legendDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #39865b;
+  flex: 0 0 auto;
+}
+.otherLegend { flex: 1 0 100%; }

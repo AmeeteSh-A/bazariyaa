@@ -96,16 +96,43 @@ function titleCase(value: string) {
   );
 }
 
-export function familyPath(row: BrowseRow) {
+export function familyPath(row: Pick<BrowseRow, 'department' | 'family'>) {
   return `${row.department}|${row.family}`;
 }
 
-export function variantPath(row: BrowseRow) {
+export function variantPath(row: Pick<BrowseRow, 'department' | 'family' | 'variant'>) {
   const family = familyPath(row);
 
   return normalizeText(row.family.replace(/-/g,' ')) === normalizeText(row.variant)
     ? family
     : `${family}|${row.variant}`;
+}
+
+// The SQL response includes rollups at department, family and variant levels.
+ // Do not sum child counts: a group can have multiple retailer offers.
+export type NavigationMatch = {count:number; strictCount:number};
+
+export function navigationMatchMap(nodes: BrowseNode[], raw: unknown): Map<string, NavigationMatch> | null {
+  if (!Array.isArray(raw)) return null; // compatible with pre-SQL68 and rollback
+  const ids = new Set(nodes.map(n=>n.id));
+  const matches = new Map<string,NavigationMatch>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const {department, family, variant, count, strict_count} = item;
+    if (typeof department !== 'string' || !department ||
+        (family !== null && (typeof family !== 'string' || !family)) ||
+        (variant !== null && (typeof variant !== 'string' || !variant)) ||
+        (family === null && variant !== null) ||
+        !Number.isSafeInteger(count) || count < 1 ||
+        !Number.isSafeInteger(strict_count) || strict_count < 0 || strict_count > count) continue;
+    const familyId = family === null ? department : department+'|'+family;
+    const id = variant === null ? familyId : variantPath({department,family,variant});
+    // A variant with the same label as its family has no separate node.
+    // Its exact count must never overwrite the whole-family rollup.
+    if (variant !== null && id === familyId) continue;
+    if (ids.has(id)) matches.set(id,{count,strictCount:strict_count});
+  }
+  return matches;
 }
 
 export function buildBrowseNodes(

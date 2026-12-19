@@ -52,6 +52,7 @@ export default function GrocerySearch({
     interpreted: any;
     sections: any[];
     facets: any;
+    navigation_matches?: unknown;
     total?: number;
     offer_total?: number;
     next_cursor?: number | null;
@@ -425,6 +426,7 @@ export default function GrocerySearch({
   <GroceryNavigation
     nodes={navigation}
     activePath={sidebarPath}
+    matchedPaths={searchResults?.navigation_matches}
     onNavigate={navigateCategory}
   />
 )}

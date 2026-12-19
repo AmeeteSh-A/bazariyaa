@@ -1,12 +1,13 @@
 'use client';
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { BrowseNode } from '@/lib/grocery/navigation';
+import { navigationMatchMap, type BrowseNode } from '@/lib/grocery/navigation';
 import styles from './GroceryNavigation.module.css';
 
 type Props = {
   nodes: BrowseNode[];
   activePath: string;
+  matchedPaths?: unknown;
   onNavigate: (path: string) => void;
 };
 
@@ -17,9 +18,10 @@ function pathIds(path: string): string[] {
 
 const storageKey = 'bazariyaa.grocery.navigation.open.v1';
 
-export default function GroceryNavigation({ nodes, activePath, onNavigate }: Props) {
+export default function GroceryNavigation({ nodes, activePath, matchedPaths, onNavigate }: Props) {
   const instanceId = useId();
   const sidebar = useRef<HTMLElement>(null);
+  const matches = useMemo(()=>navigationMatchMap(nodes,matchedPaths),[nodes,matchedPaths]);
   const tree = useMemo(() => {
     const children = new Map<string, BrowseNode[]>();
     for (const node of nodes) {
@@ -99,6 +101,10 @@ export default function GroceryNavigation({ nodes, activePath, onNavigate }: Pro
     const hasChildren = children.length > 0;
     const expanded = hasChildren && open.has(node.id);
     const selected = node.id === activePath;
+    const match = matches?.get(node.id);
+    const matchTitle = match
+      ? `${match.count} result cards · ${match.strictCount} matching filters${match.count>match.strictCount?' · '+(match.count-match.strictCount)+' other cards':''}`
+      : 'No result cards';
     const branchId = `${instanceId}-${encodeURIComponent(node.id)}`;
 
     return (
@@ -108,7 +114,7 @@ export default function GroceryNavigation({ nodes, activePath, onNavigate }: Pro
             type="button"
             className={`gs-cat ${styles.category}`}
             aria-current={selected}
-            title={`${node.label} · ${node.count} retailer listings`}
+            title={`${node.label} · ${node.count} retailer listings${matches?' · '+matchTitle:''}`}
             onClick={() => {
               if (hasChildren) reveal(node.id);
               onNavigate(node.id);
@@ -116,7 +122,11 @@ export default function GroceryNavigation({ nodes, activePath, onNavigate }: Pro
           >
             {node.icon && <span className="gs-cat__ic" aria-hidden="true">{node.icon}</span>}
             <span className={styles.label}>{node.label}</span>
-            <span className="gs-cat__n">{node.count || 'Soon'}</span>
+            {matches
+              ? match && <span className={styles.matchCount}
+                    data-other-only={match.strictCount===0}
+                    aria-label={matchTitle}>{match.count}</span>
+              : <span className="gs-cat__n">{node.count || 'Soon'}</span>}
           </button>
 
           {hasChildren && (
@@ -168,6 +178,11 @@ export default function GroceryNavigation({ nodes, activePath, onNavigate }: Pro
         All groceries
       </button>
       <div className="faint" style={{ fontSize: 12, fontWeight: 600, padding: '8px 12px' }}>DEPARTMENTS</div>
+      {matches && <div className={styles.matchLegend}>
+        <span className={styles.legendDot} aria-hidden="true"/> Matching product cards
+        {Array.from(matches.values()).some(m=>m.count>m.strictCount) &&
+          <span className={styles.otherLegend}>Gray: other results only</span>}
+      </div>}
       <ul className={styles.tree}>{(tree.get('') || []).map(renderNode)}</ul>
     </aside>
   );
