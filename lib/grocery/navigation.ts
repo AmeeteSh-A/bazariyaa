@@ -6,6 +6,8 @@ export type BrowseRow = {
   variant: string;
   group_key: string;
   count: number;
+  department_label?: string;
+  family_label?: string;
 };
 
 export type BrowseNode = {
@@ -22,11 +24,14 @@ const departments = [
   ['dairy-eggs', 'Dairy & Eggs', '🥛'],
   ['munchies', 'Munchies', '🍿'],
   ['beverages', 'Beverages', '🧃'],
-  ['staples', 'Rice, Flour & Pulses', '🌾'],
+  ['staples', 'Staples', '🌾'],
   ['meat-seafood', 'Meat & Seafood', '🥩'],
   ['bakery', 'Bakery', '🍞'],
-  ['frozen', 'Frozen Foods', '🧊'],
-  ['household', 'Household Essentials', '🧹'],
+  ['frozen', 'Frozen', '🧊'],
+  ['household', 'Household', '🧹'],
+  ['ready-to-eat', 'Ready-to-Eat & Deli', '🥗'],
+  ['baby-care', 'Baby Care', '🍼'],
+  ['personal-care', 'Personal Care & Health', '🧴'],
   ['other', 'Other Groceries', '🛒']
 ] as const;
 
@@ -66,7 +71,16 @@ const departmentAliases: Record<string, string> = {
   'frozen foods': 'frozen',
 
   household: 'household',
-  'household essentials': 'household'
+  'household essentials': 'household',
+  frozen: 'frozen',
+  'baby care': 'baby-care',
+  'personal care': 'personal-care',
+  'personal care and health': 'personal-care',
+  'personal care health': 'personal-care',
+  'ready to eat': 'ready-to-eat',
+  'ready to eat and deli': 'ready-to-eat',
+  'ready to eat deli': 'ready-to-eat',
+  deli: 'ready-to-eat'
 };
 
 export function broadDepartment(
@@ -89,7 +103,7 @@ export function familyPath(row: BrowseRow) {
 export function variantPath(row: BrowseRow) {
   const family = familyPath(row);
 
-  return row.family === row.variant
+  return normalizeText(row.family.replace(/-/g,' ')) === normalizeText(row.variant)
     ? family
     : `${family}|${row.variant}`;
 }
@@ -120,6 +134,7 @@ export function buildBrowseNodes(
 
     if (existing) {
       existing.count += count;
+      if (!parent && label) existing.label = label;
     } else {
       nodes.set(id, {
         id,
@@ -136,18 +151,18 @@ export function buildBrowseNodes(
     add(
       row.department,
       '',
-      titleCase(row.department),
+      row.department_label || nodes.get(row.department)?.label || titleCase(row.department.replace(/-/g,' ')),
       count
     );
 
     add(
       familyPath(row),
       row.department,
-      titleCase(row.family),
+      row.family_label || titleCase(row.family.replace(/-/g,' ')),
       count
     );
 
-    if (row.variant !== row.family) {
+    if (variantPath(row) !== familyPath(row)) {
       add(
         variantPath(row),
         familyPath(row),
@@ -158,7 +173,7 @@ export function buildBrowseNodes(
   }
 
   return Array.from(nodes.values()).filter(
-    node => node.id !== 'other' || node.count > 0
+    node => node.count > 0
   );
 }
 
@@ -166,7 +181,7 @@ export function buildBrowseNodes(
 // Does not modify the actual search algorithm.
 
 function navigationWords(value: string) {
-  return normalizeText(value)
+  return normalizeText(value.replace(/-/g,' '))
     .split(' ')
     .filter(Boolean)
     .map(groceryWord);

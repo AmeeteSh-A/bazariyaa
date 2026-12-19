@@ -415,6 +415,9 @@ export default function GrocerySearch({
           </div>
           {sort==='unit' &&!selectedUnit&&<p className="muted">Search with a unit such as “per kg”, “per litre” or “per piece” to compare like unit prices. Until then results use relevance order.</p>}
           {searchError && <div role="alert" className="card" style={{padding:16}}>{searchError} <button className="chip" onClick={()=>router.refresh()}>Retry</button></div>}
+          {searchResults?.interpreted?.partial_match && <p className="muted" style={{fontSize:13,marginBottom:12}}>
+            No full match. Showing the closest products matching {searchResults.interpreted.partial_match.matched} of {searchResults.interpreted.partial_match.total} search words.
+          </p>}
           {activeCorrectedQuery && activeFuzzyFrom && (
             <div style={{ marginBottom: 16, fontSize: 13.5, lineHeight: 1.6 }}>
               <div>

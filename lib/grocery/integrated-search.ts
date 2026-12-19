@@ -3,6 +3,7 @@ import {parseGroceryQuery,correctedDisplay,groceryWord,normalizeText,type Parsed
 import {broadDepartment,type BrowseRow} from './navigation';
 import {groupedSection,type GroupedRow} from './grouped-shape';
 import {stockStatus} from './stock-status';
+import {spacingCandidates} from './search-tolerance';
 import {effectiveFilterState,stripOverriddenTerms,hasRelaxableFilters,type FilterParam} from './filter-state';
 type Options={exact?:boolean;filters?:GroceryFilters;overrides?:FilterParam[];defaultAvailable?:boolean;offset?:number;limit?:number;autocomplete?:boolean;importedNav?:string};
 type Entry<T>={expires:number;promise:Promise<T>};
@@ -22,20 +23,33 @@ export function groupedBrowseRows():Promise<BrowseRow[]>{
   const {data,error}=await db.rpc('grocery_grouped_browse_nodes');if(error||!Array.isArray(data))throw Error(error?.message||'Invalid navigation response');return data;
  });
 }
-type GroupedResults={groups:GroupedRow[];total:number;offer_total:number;facets:Record<string,any[]>;corrected?:string};
+type GroupedResults={groups:GroupedRow[];total:number;offer_total:number;facets:Record<string,any[]>;corrected?:string;spacing?:string[];matched_terms?:number|null;query_terms?:number;partial?:{matched:number;total:number}};
 const suggestionCache=new Map<string,Entry<GroupedResults>>();
-export async function groupedRows(q:string,filters:GroceryFilters={},exact=false,offset=0,limit=50,autocomplete=false):Promise<GroupedResults>{
+export async function groupedRows(q:string,filters:GroceryFilters={},exact=false,offset=0,limit=50,autocomplete=false,browseFallback=false):Promise<GroupedResults>{
  const run=async()=>{
   const db=serverSupabase();if(!db)throw Error('Database unavailable');
-  const fetch=async(text:string):Promise<GroupedResults>=>{const {data,error}=await db.rpc('grocery_search_grouped',{q:text,filters:autocomplete?{...filters,_autocomplete:true}:filters,exact_mode:exact,page_offset:offset,page_size:limit});if(error||!data||!Array.isArray(data.groups)||!Number.isSafeInteger(data.total)||!Number.isSafeInteger(data.offer_total))throw Error(error?.message||'Invalid grouped search response');return data;};
+  const spacing=browseFallback&&!exact&&q.trim()?spacingCandidates(q,await groupedBrowseRows().catch(()=>[])):[];
+  const fetch=async(text:string,relax=false):Promise<GroupedResults>=>{const {data,error}=await db.rpc('grocery_search_grouped',{q:text,filters:{...filters,...(autocomplete?{_autocomplete:true}:{}),...(relax?{_relax_tokens:true}:{}),...(text===q&&!relax&&spacing.length?{_spacing_queries:spacing}:{})},exact_mode:exact,page_offset:offset,page_size:limit});if(error||!data||!Array.isArray(data.groups)||!Number.isSafeInteger(data.total)||!Number.isSafeInteger(data.offer_total))throw Error(error?.message||'Invalid grouped search response');return data;};
   const initial=await fetch(q);
   // Fix only the PRODUCT text; a retailer/brand already resolved from the catalogue stays intact.
-  if(initial.total||exact||autocomplete||!q.trim()||filters.type||q.split(/ +/).length>8)return initial;
-  const {data:corrected,error}=await db.rpc('grocery_grouped_correct_query',{q});
-  if(error||typeof corrected!=='string'||corrected===q)return initial;
-  const result=await fetch(corrected);return result.total?{...result,corrected}:initial;
+  if(initial.total||exact||!q.trim()||filters.type)return {...initial,spacing};
+  if(!autocomplete&&q.split(/ +/).length<=8){
+   const {data:corrected,error}=await db.rpc('grocery_grouped_correct_query',{q});
+   if(!error&&typeof corrected==='string'&&corrected!==q){
+    const result=await fetch(corrected);if(result.total)return {...result,corrected};
+   }
+  }
+  // One SQL fallback across all word subsets, with real counts, facets,
+  // retailer offer membership and pagination. Never relax cart/list matching.
+  const relaxText=spacing.find(candidate=>candidate.split(' ').length>q.split(' ').length)||q;
+  if(browseFallback&&!autocomplete&&new Set(relaxText.split(/ +/).filter(Boolean)).size>=2){
+   const result=await fetch(relaxText,true);
+   if(result.total&&Number.isInteger(result.matched_terms)&&Number.isInteger(result.query_terms))
+    return {...result,partial:{matched:Number(result.matched_terms),total:Number(result.query_terms)}};
+  }
+  return initial;
  };
- const key=JSON.stringify([q,Object.entries(filters).sort(([a],[b])=>a.localeCompare(b)),exact,offset,limit]);
+ const key=JSON.stringify([q,Object.entries(filters).sort(([a],[b])=>a.localeCompare(b)),exact,offset,limit,browseFallback]);
  return autocomplete?singleFlight(suggestionCache,key,10000,run):run();
 }
 export function groupHref(key:string,listing?:string,query?:string){return '/grocery?'+new URLSearchParams({type:key,expand:key,...(listing?{listing}:{}),...(query?{q:query,prefix:'1'}:{})});}
@@ -67,6 +81,6 @@ export async function searchIntegratedGroceries(query:string,options:Options={})
  if(typeof filters.quantity_min==='number'&&typeof filters.quantity_max==='number'&&filters.quantity_min>filters.quantity_max)throw Error('Minimum quantity must not exceed maximum quantity.');
  const department=broadDepartment(productText);if(department&&!filters.nav)filters.nav=department;
  const offset=options.offset??0,limit=options.limit??50;
- const data=await groupedRows(department?'':productText,options.autocomplete?{...filters,_prefix:true}:filters,!!options.exact,offset,limit);
- return {sections:(data.groups as GroupedRow[]).map(groupedSection),facets:data.facets||{},total:data.total,offer_total:data.offer_total,next_cursor:offset+limit<data.total?offset+limit:null,interpreted:{query:parsed.original,product_query:data.corrected||productText,corrected_query:correctedDisplay({...parsed,filters,quantity:undefined,packQuantity:undefined,packCount:undefined},data.corrected||null),quantity:filters.preferred_quantity&&filters.preferred_unit?{value:Number(filters.preferred_quantity),unit:filters.preferred_unit}:undefined,pack_pattern:filters.preferred_pack_pattern??null,department:department??null,filters}};
+ const data=await groupedRows(department?'':productText,options.autocomplete?{...filters,_prefix:true}:filters,!!options.exact,offset,limit,false,true);
+ return {sections:(data.groups as GroupedRow[]).map(groupedSection),facets:data.facets||{},total:data.total,offer_total:data.offer_total,next_cursor:offset+limit<data.total?offset+limit:null,interpreted:{query:parsed.original,product_query:data.corrected||productText,partial_match:data.partial??null,corrected_query:correctedDisplay({...parsed,filters,quantity:undefined,packQuantity:undefined,packCount:undefined},data.corrected||null),quantity:filters.preferred_quantity&&filters.preferred_unit?{value:Number(filters.preferred_quantity),unit:filters.preferred_unit}:undefined,pack_pattern:filters.preferred_pack_pattern??null,department:department??null,filters}};
 }

@@ -2,6 +2,8 @@ import { groupedRows,groupSuggestions,parseCatalogQuery } from '@/lib/grocery/in
 import { NextResponse } from 'next/server';
 import { admit } from '@/lib/grocery/limits';
 import { serverSupabase } from '@/lib/supabaseServer';
+import { completionSuggestions } from '@/lib/grocery/search-tolerance';
+import { correctedDisplay } from '@/lib/grocery/query';
 import { broadDepartment } from '@/lib/grocery/navigation';
 import { buildDiscoverySuggestions, relatedProductSuggestions, type DiscoveryCatalog } from '@/lib/grocery/discovery';
 
@@ -29,15 +31,15 @@ export async function GET(request:Request) {
     if(!q){const {data,error}=await legacy();if(error)throw error;return NextResponse.json({groups:buildDiscoverySuggestions(data as DiscoveryCatalog,'')});}
     else {
       const [found,old]=await Promise.all([
-        groupedRows(department?'':parsed.text,department?{available_only:true,...parsed.filters,nav:department}:{available_only:true,...parsed.filters},false,0,10,true),
+        groupedRows(department?'':parsed.text,department?{available_only:true,...parsed.filters,nav:department}:{available_only:true,...parsed.filters},false,0,10,true,true),
         constrained?Promise.resolve(null):legacy()
       ]);
       const data=old?.data;
       const discovery=!old?.error&&data&&Array.isArray(data.products)&&Array.isArray(data.related)?buildDiscoverySuggestions(data as DiscoveryCatalog,q):[];
-      const items=groupSuggestions(found.groups,constrained?q:undefined);
+      const items=groupSuggestions(found.groups,constrained?(correctedDisplay(parsed,found.corrected||null)||q):undefined);
+      const completions=completionSuggestions(q,parsed,found.groups,found.corrected,found.spacing);
       if(constrained){
-        const search={id:'query:'+q,label:q,fill:q,kind:'keyword' as const,href:'/grocery?'+new URLSearchParams({q})};
-        const groups=[{label:'Top products',items:items.slice(0,2)},{label:'Suggested search',items:[search]},{label:'Product varieties',items:items.slice(2,4)}].filter(g=>g.items.length);
+        const groups=[{label:'Top products',items:items.slice(0,2)},{label:'Suggested search',items:completions.slice(0,1)},{label:'Product varieties',items:items.slice(2,4)},{label:'Explore',items:completions.slice(1,2)}].filter(g=>g.items.length);
         return NextResponse.json({groups,fallback:false});
       }
       const focusPath=(data?.focus?.kind==='family'&&typeof data.focus.path==='string')?data.focus.path:null;
@@ -45,10 +47,8 @@ export async function GET(request:Request) {
       const relatedKeys=new Set((data?.related||[]).map((r:any)=>r.group_key));
       const direct=items.filter(i=>familyKeys.size?familyKeys.has(i.id):!relatedKeys.has(i.id));
       const related=discovery.find(g=>g.label==='Related products')?.items.filter(i=>i.kind==='product')||[];
-      const keywords=discovery.find(g=>g.label==='Suggested searches')?.items||[];
-      const focus=discovery.find(g=>g.label==='Top match')?.items||[];
-      const first=focus.length?focus.slice(0,1):[{id:'query:'+q,label:q,fill:q,kind:'keyword' as const,href:'/grocery?'+new URLSearchParams({q})}];
-      const secondary=keywords.filter(k=>k.id!==first[0].id).slice(0,1);
+      const first=completions.slice(0,1);
+      const secondary=completions.slice(1,2);
       const directItems=direct.length?direct:items;
       const shown=new Set(directItems.slice(0,4).map(i=>i.id));
       const relatedItems=[...items.filter(i=>!shown.has(i.id)&&(familyKeys.size?!familyKeys.has(i.id):relatedKeys.has(i.id))),...related.filter(r=>!shown.has(r.id.replace(/^product:/,'')))].slice(0,1);

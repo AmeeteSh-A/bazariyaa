@@ -130,11 +130,10 @@ export default function GroceryDiscoverySearchBar({placeholder,initialValue='',s
     {open&&!dismissed&&<div className="search__drop" style={{maxHeight:'min(60vh,480px)',overflowY:'auto',overscrollBehavior:'contain',boxShadow:'0 12px 48px rgba(0,0,0,.15)',...(compact?{left:'auto',minWidth:'min(400px,calc(100vw - 32px))'}:{})}}>
       <div id={listId} role="listbox" aria-label="Grocery suggestions" aria-busy={loading}>
         {displayed.map(group=><div key={group.label} role="group" aria-label={group.label}>
-          <div className="search__label" aria-hidden="true">{group.label}</div>
           {group.items.map(s=>{const index=optionIndex++;return <div key={s.id} role="presentation" style={{display:'flex',alignItems:'center',gap:4}}>
             <button id={`${listId}-option-${index}`} type="button" role="option" aria-selected={active===index} className="search__item" onMouseDown={e=>e.preventDefault()} onClick={()=>select(s)} style={{minWidth:0,flex:1,cursor:'pointer'}}>
               <span className="search__ic" style={{borderRadius:8,overflow:'hidden'}}>{s.kind==='product'&&s.image?<VendorImage src={s.image} alt={s.label} style={{width:'100%',height:'100%',objectFit:'contain'}}/>:<SearchIcon size={17} className="faint"/>}</span>
-              <span style={{flex:1,minWidth:0}}><span className="search__title" style={{color:'#000',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{s.label}</span>{s.meta&&<span className="search__meta">{s.meta}</span>}</span>
+              <span style={{flex:1,minWidth:0}}><span className="search__title" style={{color:'#000',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{s.label}</span></span>
             </button>
             <button type="button" aria-label={`Fill search with ${s.fill}`} title="Use in search" onMouseDown={e=>e.preventDefault()} onClick={()=>fill(s)} style={{border:0,background:'transparent',padding:'8px',cursor:'pointer',color:'var(--muted)'}}>↖</button>
           </div>;})}

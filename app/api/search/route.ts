@@ -45,7 +45,7 @@ export async function GET(request: Request) {
       const release=admit('grocery-autocomplete-fallback',240,12);
       if(!release)return NextResponse.json({error:'Grocery search busy. Retry shortly.'},{status:429,headers:{'Retry-After':'2'}});
       try {
-      const data=await groupedRows(validation.text,validation.filters,false,0,12,true);
+      const data=await groupedRows(validation.text,validation.filters,false,0,12,true,true);
       const suggestions=groupSuggestions(data.groups,Object.keys(validation.filters).length?trimmed:undefined);
       const mapped=suggestions.map((s,idx)=>{const group=data.groups.find(g=>g.key===s.id);const listing=new URL(s.href,'https://local.invalid').searchParams.get('listing');const o=group?.offers.find(x=>x.offer_id===listing);
       return {id:s.id,name:s.label,brand:o?.display_brand||'',category:`${new Set(group?.offers.map(r=>r.retailer)||[]).size} retailer(s)`,price:o?.price==null?'':inr(Number(o.price)),image:s.image||undefined,href:s.href,bucket:'exact',rank:idx+1};});
