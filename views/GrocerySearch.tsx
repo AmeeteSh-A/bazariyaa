@@ -6,10 +6,11 @@ import {filterOverrides,filterParamKeys,hasRelaxableFilters,type FilterParam} fr
 import filterStyles from './GrocerySearch.module.css';
 import {filterValues,isMultiFilterKey} from '@/lib/grocery/filter-values';
 import MultiFacetSelect from '@/components/MultiFacetSelect';
-import { GroceryCard, type PostgresGroceryProduct } from '@/components/GroceryCard';
+import { GroceryCard, RetailerLogo, type PostgresGroceryProduct } from '@/components/GroceryCard';
 import { OfferHistoryDialog } from '@/components/OfferHistory';
-import { isBrowseId, offerHref } from '@/lib/grocery/offer-types';
-import { uuid } from '@/lib/grocery/basket';
+import { GroceryOfferTile, offerComparisonHref } from '@/components/GroceryOfferTile';
+import { cardOffers } from '@/lib/grocery/card-facets';
+import { cardHighlights, orderCardOffers } from '@/lib/grocery/card-display';
 import { VendorImage } from '@/components/VendorImage';
 import { Modal } from '@/components/Modal';
 import { ChevronRight, ListIcon, PinIcon, UploadIcon, CheckIcon, CloseIcon } from '@/components/Icons';
@@ -131,18 +132,36 @@ export default function GrocerySearch({
   },[filterDrawerOpen]);
   const [listError,setListError]=useState('');
   const [showWishlist,setShowWishlist]=useState(false);
-  const [savedNames,setSavedNames]=useState<Record<string,string>>({});
+  const [gridView,setGridView]=useState(false);
+  const [savedCards,setSavedCards]=useState<Record<string,{product:PostgresGroceryProduct;legacy:boolean}|null>>({});
+  const [savedLoading,setSavedLoading]=useState(false);
+  const [savedError,setSavedError]=useState(false);
+  const [savedRetry,setSavedRetry]=useState(0);
+  const home=!q&&!activeNavigation;
+  const savedIds=JSON.stringify([...new Set([...(showWishlist?wishes:[]),...(home?recent:[])])]);
   useEffect(()=>{
+    const ids=JSON.parse(savedIds) as string[];
+    if(!ids.length){setSavedLoading(false);setSavedError(false);return;}
     const controller=new AbortController();
-    const ids=[...new Set([...wishes,...recent])].filter(k=>typeof k==='string').slice(0,500);
-    if(ids.length)fetch('/api/grocery/saved-names',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids}),signal:controller.signal})
-      .then(async r=>{if(r.ok){const names=await r.json();if(!controller.signal.aborted)setSavedNames(prev=>({...prev,...names}));}})
-      .catch(()=>{});
+    setSavedLoading(true);setSavedError(false);
+    const load=async()=>{
+      try{
+        for(let i=0;i<ids.length;i+=40){
+          const r=await fetch('/api/grocery/saved-products',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:ids.slice(i,i+40)}),signal:controller.signal});
+          if(!r.ok)throw Error('Saved products unavailable');
+          const data=await r.json();
+          if(!controller.signal.aborted)setSavedCards(prev=>({...prev,...data}));
+        }
+      }catch{if(!controller.signal.aborted)setSavedError(true);}
+      finally{if(!controller.signal.aborted)setSavedLoading(false);}
+    };
+    void load();
     return ()=>controller.abort();
-  },[wishes,recent]);
-  const isOfferKey=(key:string):boolean=>isBrowseId(key)||(uuid(key)&&!!savedNames[key]);
-  const savedHref=(key:string)=>'/grocery?'+new URLSearchParams({type:key,expand:key});
-  const savedLabel=(key:string)=>savedNames[key]||searchResults?.sections?.find(p=>p.key===key)?.title||(isOfferKey(key)?'Saved retailer offer':key.split(':').slice(1).join(':')||key);
+  },[savedIds,savedRetry]);
+  const renderViewToggle=()=> <button type="button" className={filterStyles.viewToggle} aria-pressed={gridView} aria-label={gridView?'Grid view active. Switch to card view':'Card view active. Switch to grid view'} title={gridView?'Switch to card view':'Switch to grid view'} onClick={()=>setGridView(v=>!v)}>
+    {gridView?<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>:<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/></svg>}
+    <span>{gridView?'Grid':'Cards'}</span>
+  </button>;
   const directOffer=params.get('offer');
   const listRequest=useRef(0);
   const closeList=()=>{resetListOptimization();listRequest.current++;setIsProcessingList(false);setIsExtractingText(false);setModal(null);};
@@ -358,10 +377,35 @@ export default function GrocerySearch({
         <div className="gs-hero__banner"><img src="/assets/grocery/hero-banner.png" alt="Happy shopper next to Bazariyaa review badges" /></div>
       </section>
 
-      <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:18}}><button className="chip" onClick={()=>setShowWishlist(v=>!v)}>Saved products ({wishes.length})</button>{!q&&!activeNavigation&&navigation.filter(n=>!n.parent&&n.count>0).map(n=><button key={n.id} className="chip" onClick={()=>navigateCategory(n.id)}>{n.icon} {n.label}</button>)}</div>
-      {showWishlist&&<section className="card" style={{padding:14,marginBottom:16}}><b>Saved products</b>{!wishes.length&&<p className="muted">Tap a heart on any grocery card to save it.</p>}{wishes.map(key=><div key={key} className="row"><a href={savedHref(key)}>{savedLabel(key)}</a><button className="chip" onClick={()=>toggleWish(key)}>Remove</button></div>)}</section>}
-      {!q&&!activeNavigation&&recent.length>0&&<section aria-label="Recently viewed" style={{marginBottom:16}}><b>Recently compared</b><div className="scroll-x" style={{marginTop:8}}>{recent.map(key=><a key={key} className="chip" href={savedHref(key)}>{savedLabel(key)}</a>)}</div></section>}
-      {!q&&!activeNavigation&&(facets.retailer||[]).length>0&&<section aria-label="Browse retailers" style={{marginBottom:16}}><b>Browse by retailer</b><div className="scroll-x" style={{marginTop:8}}>{facets.retailer.map((r:any)=><button key={r.value} className="chip" onClick={()=>updateUrl({retailer:r.value,expand:null,listing:null})}>{r.label||r.value}</button>)}</div></section>}
+      <div className={filterStyles.homeLinks}>
+        <button className={filterStyles.savedButton} type="button" aria-expanded={showWishlist} onClick={()=>setShowWishlist(v=>!v)}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/></svg>
+          Saved products <b>{wishes.length}</b>
+        </button>
+        {home&&navigation.filter(n=>!n.parent&&n.count>0).map(n=><button key={n.id} className="chip" onClick={()=>navigateCategory(n.id)}>{n.icon} {n.label}</button>)}
+      </div>
+      {showWishlist&&<section className={`card ${filterStyles.savedSection}`}>
+        <b>Saved products</b>
+        {!wishes.length&&<p className="muted">Tap a heart on any grocery card to save it.</p>}
+        {savedLoading&&<p className="muted" role="status">Loading saved products…</p>}
+        {savedError&&<p role="alert">Could not load all saved products. <button className="chip" onClick={()=>setSavedRetry(v=>v+1)}>Retry</button></p>}
+        <div className={filterStyles.offerGrid}>{wishes.map(key=>{
+          const entry=savedCards[key];
+          const row=entry&&cardOffers(entry.product.variants)[0];
+          return entry&&row?<GroceryOfferTile key={key} product={entry.product} row={row} savedKey={key} legacySave={entry.legacy}/>:<div key={key} className="card" style={{padding:12}}><p className="muted">{entry===null?'Saved offer no longer listed':savedLoading?'Loading…':'Saved offer not loaded'}</p><button className="chip" onClick={()=>toggleWish(key)}>Remove</button></div>;
+        })}</div>
+      </section>}
+      {home&&recent.length>0&&<section aria-label="Recently viewed" className={filterStyles.homeSection}>
+        <b>Recently compared</b>
+        <div className={`scroll-x ${filterStyles.recentRow}`}>{recent.map(key=>{
+          const entry=savedCards[key],row=entry&&cardOffers(entry.product.variants)[0];
+          return entry&&row?<a key={key} className={filterStyles.recentTile} href={offerComparisonHref(entry.product.key,row.offer.id)}>
+            <VendorImage src={row.offer.image_url} alt={entry.product.title} style={{width:38,height:38,objectFit:'contain',flexShrink:0}}/><span>{entry.product.title}</span>
+          </a>:<span key={key} className="chip">{entry===null?'No longer listed':savedLoading?'Loading…':'Recently compared product'}</span>;
+        })}</div>
+        {savedError&&!showWishlist&&<button className="chip" onClick={()=>setSavedRetry(v=>v+1)}>Retry loading recently compared</button>}
+      </section>}
+      {home&&(facets.retailer||[]).length>0&&<section aria-label="Browse retailers" className={filterStyles.homeSection}><b>Browse by retailer</b><div className={`scroll-x ${filterStyles.recentRow}`}>{facets.retailer.map((r:any)=><button key={r.value} className={`chip ${filterStyles.retailerChip}`} onClick={()=>updateUrl({retailer:r.value,expand:null,listing:null})}><RetailerLogo name={String(r.value)}/>{r.label||r.value}</button>)}</div></section>}
       <div className="gs-layout">
         {navigationError ? (
   <aside className="gs-side">
@@ -399,18 +443,21 @@ export default function GrocerySearch({
                 {activeType !== 'All' && <span style={{ color: 'var(--violet)' }}> · {types.find((t:any)=>t.value===activeType)?.label || activeType}</span>}
                 {activeBrand !== 'All' && <span className="faint"> · {activeBrand}</span>}
               </h2>
-              <div className="muted" style={{ fontSize: 13 }}>Showing {products.length ? offset+1 : 0}–{offset+products.length} of {total} results</div>
+              <div className="muted" style={{ fontSize: 13 }}>Showing {products.length ? offset+1 : 0}–{offset+products.length} of {total} {gridView?'product groups':'results'}</div>
             </div>
             {renderSort()}
           </div>
 
           <p className="muted" style={{fontSize:12}}>{total.toLocaleString()} product groups · {(searchResults?.offer_total??total).toLocaleString()} retailer offers. Choose a pack and retailer to compare recorded prices.</p>
+          <div className={filterStyles.filterAndView}>
           <div className={filterStyles.inlineCard}>
             <button type="button" className={filterStyles.filterToggle} aria-expanded={filterExpanded} aria-controls="grocery-inline-filter-controls" onClick={()=>setFilterExpanded(v=>!v)}>
               <span>Filters{canShowOthers&&<small className={filterStyles.appliedMark}> · Applied</small>}</span>
               <span className={filterStyles.filterArrow} data-open={filterExpanded}><ChevronRight size={18}/></span>
             </button>
             <div id="grocery-inline-filter-controls" hidden={!filterExpanded}>{filterExpanded&&renderFilterControls()}</div>
+          </div>
+          {renderViewToggle()}
           </div>
           </div>
           {sort==='unit' &&!selectedUnit&&<p className="muted">Search with a unit such as “per kg”, “per litre” or “per piece” to compare like unit prices. Until then results use relevance order.</p>}
@@ -451,9 +498,13 @@ export default function GrocerySearch({
 
           {relatedFamily&&currentPage<pageCount&&<button className="chip" style={{marginBottom:12}} onClick={()=>goToPage(pageCount)}>Related products after primary results →</button>}
           {products.length ? (
-            <div style={{display:'grid',gap:12}}>
-              <div ref={gridTopRef} style={{scrollMarginTop:'20px'}}/>
-              {products.map((p:any)=>{
+            <div className={gridView?filterStyles.offerGrid:undefined} style={gridView?undefined:{display:'grid',gap:12}}>
+              <div ref={gridTopRef} style={{scrollMarginTop:'20px',gridColumn:'1/-1',height:0}}/>
+              {gridView?products.flatMap((p:PostgresGroceryProduct)=>{
+                const rows=orderCardOffers(cardOffers(p.variants),'relevance',sort,selectedUnit,showOthers);
+                const h=cardHighlights(showOthers?rows.filter(o=>o.offer.catalogOffer?.browse_filter_match===true):rows);
+                return rows.map(o=><GroceryOfferTile key={p.key+':'+o.key} product={p} row={o} showOthers={showOthers} cheapest={showCheapest&&h.cheapest?.key===o.key} bestValue={showBestValue&&h.best?.key===o.key}/>);
+              }):products.map((p:any)=>{
                 const open=expandedSection?.key===p.key;
                 // Use the same reviewed taxonomy as the sidebar, not title matching.
                 const path=(groupPaths[String(p.key).toLowerCase()]||'').split('|').filter(Boolean).slice(0,2);

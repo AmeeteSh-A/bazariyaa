@@ -1,0 +1,20 @@
+.tile { display:flex; flex-direction:column; min-width:0; gap:6px; padding:12px; border-radius:16px; overflow:visible; }
+.tile.out { background:#f5f5f5; }
+.tile.match { border-color:#86bca5; }
+.picture { position:relative; height:130px; background:#fff; border-radius:12px; overflow:visible; }
+.picture > a { display:block; height:100%; padding:6px; }
+.heart { position:absolute; top:4px; right:4px; background:#fff; }
+.title { font-size:13px; font-weight:650; line-height:1.35; min-height:2.7em; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; color:var(--ink); text-decoration:none; }
+.title:hover { color:var(--violet); }
+.retailer { display:flex; gap:5px; align-items:center; min-width:0; font-size:11px; color:var(--faint); }
+.retailer span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.attributes { font-size:11px; line-height:1.35; overflow-wrap:anywhere; color:var(--faint); }
+.price { font-size:18px; line-height:1.2; }
+.unit { color:var(--faint); font-size:10px; overflow-wrap:anywhere; }
+.actions { display:flex; flex-direction:column; gap:6px; margin-top:auto; padding-top:4px; }
+.actions :global(.btn) { width:100%; text-align:center; }
+.icons { display:flex; align-items:center; gap:4px; }
+.badges { display:flex; flex-wrap:wrap; gap:4px; }
+.badges:empty { display:none; }
+.cheapest,.best { border-radius:6px; padding:2px 5px; font-size:10px; font-weight:650; background:#edf8ef; color:#287047; }
+.best { background:#fff7e5; color:#946b19; }

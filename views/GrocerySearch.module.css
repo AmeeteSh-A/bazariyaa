@@ -43,6 +43,7 @@
 }
 .check input { accent-color: var(--violet); }
 
+/* Directly above the existing grocery basket button (bottom: 32px, height: 64px). */
 .floatingFilters {
   position: fixed;
   right: 24px;
@@ -155,6 +156,7 @@
   .drawerBody { padding: 10px; }
 }
 
+/* Fixed filter rows; the inline card collapses to one rounded header. */
 .filterToggle { display:flex; align-items:center; justify-content:space-between; width:100%; color:var(--ink); font:inherit; font-weight:600; padding:4px 2px; cursor:pointer; border:0; background:transparent; text-align:left; }
 .filterArrow { display:grid; place-items:center; transform:rotate(90deg); transition:transform .2s ease; }
 .filterArrow[data-open='true'] { transform:rotate(-90deg); }
@@ -166,3 +168,19 @@
 .controls .rangeForm { display:flex; align-items:center; flex-wrap:wrap; padding:9px 12px; border:1px solid var(--border,#e7e5e4); border-radius:var(--r-tile,14px); }
 .controls .check { padding:8px 12px; white-space:normal; }
 .controls > button { justify-self:start; }
+
+/* The display switch occupies only the space to the right of the filters. */
+.filterAndView { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start; }
+.viewToggle { display:flex;align-items:center;justify-content:center;gap:6px;min-height:53px;padding:0 12px;border:1px solid var(--border,#e7e5e4);border-radius:var(--r-card,22px);background:var(--surface,#fff);color:var(--violet);font:inherit;font-size:12px;font-weight:600;cursor:pointer; }
+.viewToggle:hover,.viewToggle[aria-pressed=true] { background:var(--violet-wash,#f2edff); }
+.offerGrid { display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,175px),1fr));gap:12px;align-items:stretch;min-width:0; }
+.homeLinks { display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:18px; }
+.savedButton { display:inline-flex;gap:8px;align-items:center;border:1px solid var(--violet-border,#d9d0fb);border-radius:999px;background:var(--violet-wash,#f2edff);color:var(--violet);padding:8px 14px;font-weight:650;cursor:pointer; }
+.savedButton b { background:var(--violet);color:#fff;border-radius:999px;padding:1px 7px;font-size:12px; }
+.savedSection { padding:14px;margin-bottom:16px;display:grid;gap:12px; }
+.homeSection { margin-bottom:16px; }
+.recentRow { margin-top:8px;display:flex;align-items:stretch;gap:8px; }
+.recentTile { display:flex;align-items:center;gap:8px;flex:0 0 auto;max-width:190px;padding:6px 9px;border:1px solid var(--border,#e7e5e4);border-radius:12px;background:var(--surface,#fff);text-decoration:none;font-size:12px;color:var(--ink); }
+.recentTile span { display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden; }
+.retailerChip { display:inline-flex;align-items:center;gap:7px;white-space:nowrap; }
+@media(max-width:480px) { .viewToggle { min-height:45px;padding:0 9px; } .offerGrid { grid-template-columns:repeat(2,minmax(0,1fr));gap:8px; } }

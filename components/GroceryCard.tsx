@@ -105,7 +105,7 @@ function listedUnitPrice(o:CardOffer){
   return at(o.pack.min);
 }
 
-function readableUnitPrice(o:CardOffer){
+export function readableUnitPrice(o:CardOffer){
   const base=listedUnitPrice(o);
   const unit=o.pack.unit;
   if(base==='—'||(unit!=='g'&&unit!=='ml')||!o.pack.min||!o.pack.max)return base;
@@ -114,13 +114,13 @@ function readableUnitPrice(o:CardOffer){
   const human=o.pack.kind==='approx'?'Approx. '+rate(o.pack.min):o.pack.kind==='range'?rate(o.pack.max)+' – '+rate(o.pack.min):rate(o.pack.min);
   return base+' · '+human;
 }
-function RetailerLogo({name}:{name:string}){
+export function RetailerLogo({name}:{name:string}){
   const key=retailerLogoKey(name);
   const [failed,setFailed]=useState(false);
   useEffect(()=>setFailed(false),[key]);
   return key&&!failed?<img src={'/img/retailers/'+key+'.png'} alt="" className={styles.retailerLogo} loading="lazy" onError={()=>setFailed(true)}/>:null;
 }
-function CardStockLabel({store}:{store:GroceryStore}){
+export function CardStockLabel({store}:{store:GroceryStore}){
   const stock=displayStock(store);
   return <span style={{fontSize:11,fontWeight:600,color:stock===true?'var(--green)':stock===false?'#777':'var(--faint)'}}>{stock===true?'In stock':stock===false?'Out of stock':'Stock unknown'}</span>;
 }
@@ -273,8 +273,9 @@ export function GroceryCard({
   const isLowestSelected=current.pack.kind==='exact'&&shown.every(s=>s.pack.key===current.pack.key)&&storeStockStatus(activeStore).recentIn&&recentVisibleOffers.length>1&&recentVisibleOffers.every(s=>s.offer.price>=activeStore.price);
   const hasPreferred=offers.some(o=>matchPreferred(o,preferredQuantity,packPattern)&&o.offer.inStock!==false);
 
-  const wished = wishes.includes(p.key);
-  const setWished = () => toggleWish(p.key);
+  const wishKey = activeStore.id;
+  const wished = !!wishKey && wishes.includes(wishKey);
+  const setWished = () => { if(wishKey)toggleWish(wishKey); };
   const basketItem = makeBasketItem(activeStore,p.key,p.title,currentVariant,currentSize);
 
   return (
@@ -318,7 +319,7 @@ export function GroceryCard({
           </a>
           <div className="gcard__img" style={{ width: '100%' }}>
             <VendorImage src={displayImage} alt={activeStore.listing_title || p.title}/>
-            <button type="button" className={'icon-btn gcard__heart' + (wished ? ' icon-btn--on' : '')} aria-label={wished?"Remove from wishlist":"Save to wishlist"} aria-pressed={wished} onClick={setWished}>
+            <button type="button" className={'icon-btn gcard__heart' + (wished ? ' icon-btn--on' : '')} aria-label={wished?"Remove from wishlist":"Save to wishlist"} aria-pressed={wished} disabled={!wishKey} onClick={setWished}>
               <HeartIcon size={16} filled={wished} />
             </button>
           </div>
@@ -442,7 +443,7 @@ export function GroceryCard({
         {activeStore.importedOffer?.shared_page&&<small className="muted">Choose the matching variant at the retailer.</small>}
         <div className="row" style={{gap:6,justifyContent:'center',flexWrap:'wrap'}}>
           {activeStore.id&&<OfferHistoryIcon key={`history:${activeStore.id}`} id={activeStore.id}/>}
-          <button type="button" className={'icon-btn'+(wished?' icon-btn--on':'')} aria-label={wished?'Remove from saved products':'Save product'} aria-pressed={wished} title={wished?'Remove from saved products':'Save product'} onClick={setWished}><HeartIcon size={18} filled={wished}/></button>
+          <button type="button" className={'icon-btn'+(wished?' icon-btn--on':'')} aria-label={wished?'Remove from saved products':'Save product'} aria-pressed={wished} disabled={!wishKey} title={wished?'Remove from saved products':'Save product'} onClick={setWished}><HeartIcon size={18} filled={wished}/></button>
           {activeStore.id&&<OfferReportButton key={`report:${activeStore.id}`} id={activeStore.id} title={activeStore.listing_title} retailer={activeStore.name}/>}
         </div>
         {currentSize.size_unit!=='unknown'&&<OfferSavings store={activeStore} stores={dynamicStores}/>} 
@@ -495,10 +496,10 @@ export function GroceryGridCard({
   const hiddenStoreCount = storeCount > 4 && !showAllStores ? storeCount - 4 : 0;
   const visibleStores = showAllStores ? dynamicStores : dynamicStores.slice(0, 4);
 
-  const wishKey=groupKey||productKey;
-  const wished=wishes.includes(wishKey);
-  const setWished=()=>toggleWish(wishKey);
-  const basketItem=makeBasketItem(activeStore,wishKey,title,variant,size);
+  const wishKey=activeStore.id;
+  const wished=!!wishKey&&wishes.includes(wishKey);
+  const setWished=()=>{if(wishKey)toggleWish(wishKey);};
+  const basketItem=makeBasketItem(activeStore,groupKey||productKey,title,variant,size);
 
   return (
     <article className="card card--hover ggrid-card">
@@ -533,7 +534,7 @@ export function GroceryGridCard({
 
         <div className="ggrid-card__img">
           <VendorImage src={displayImage} alt={`${displayVariant(variant)} ${title}`}/>
-          <button type="button" className={'icon-btn gcard__heart' + (wished ? ' icon-btn--on' : '')} aria-label={wished?"Remove from wishlist":"Save to wishlist"} aria-pressed={wished} onClick={setWished}>
+          <button type="button" className={'icon-btn gcard__heart' + (wished ? ' icon-btn--on' : '')} aria-label={wished?"Remove from wishlist":"Save to wishlist"} aria-pressed={wished} disabled={!wishKey} onClick={setWished}>
             <HeartIcon size={15} filled={wished} />
           </button>
         </div>
@@ -711,17 +712,17 @@ export function GroceryGridCard({
     </article>
   );
 }
-function makeBasketItem(store:GroceryStore,groupKey:string,title:string,variant:GroceryVariant,size:GrocerySize):CartItem|null {
+export function makeBasketItem(store:GroceryStore,groupKey:string,title:string,variant:GroceryVariant,size:GrocerySize):CartItem|null {
  if(store.catalogOffer){return currentOfferItem(store.catalogOffer,1);}
  if(store.importedOffer){const item=offerCartItem(store.importedOffer);return item?{...item,groupKey,productKey:groupKey}:null;}
  if(!uuid(store.id)||!priceFils(store.price))return null;
  return {id:store.id,productId:store.product_id,conceptId:store.concept_id,groupKey,productKey:variant.legacy_key||groupKey,title,variantLabel:variant.variant_label,sizeKey:size.size_unit==='unknown'?'unknown':size.sizeKey,sizeLabel:size.displayLabel||formatNormalizedUnit(size.size_value,size.size_unit),price:Number(store.price),storeName:store.name,storeUrl:safeUrl(store.url),listingTitle:store.listing_title,imageUrl:store.image_url||'',qty:1,inStock:store.inStock,recordedStock:store.reportedStock===undefined?store.inStock:store.reportedStock,lastSeenAt:store.last_seen_at};
 }
-function BasketControl({item}:{item:CartItem|null}) {
+export function BasketControl({item}:{item:CartItem|null}) {
  const {items,addToCart,updateQty}=useCart();const qty=item?items.find(i=>i.id===item.id)?.qty||0:0;
  return qty>0&&item?<div className="row" style={{flex:1,justifyContent:'space-between',gap:3}}><button className="chip" aria-label="Remove one pack" onClick={()=>updateQty(item.id,-1)}>−</button><b aria-live="polite">{qty}</b><button className="chip" disabled={!item.storeUrl||qty>=1000} aria-label="Add one pack" onClick={()=>addToCart(item)}>+</button></div>:<button className="btn btn--secondary" disabled={!item||!item.storeUrl} onClick={()=>{if(item)addToCart(item);}} style={{flex:1,padding:'8px 0',fontSize:13}}>Add to Cart</button>;
 }
-function BuyLink({store}:{store:GroceryStore}){const url=safeUrl(store.url);return url?<a href={url} target="_blank" rel="noopener noreferrer" className="btn btn--primary" style={{flex:1,fontSize:13}}>{storeStockStatus(store).recentIn?'Buy Now':'View at retailer'}</a>:<button className="btn btn--secondary" disabled style={{flex:1,fontSize:12}}>{store.inStock!==true?'Unavailable':'No retailer link'}</button>;}
+export function BuyLink({store}:{store:GroceryStore}){const url=safeUrl(store.url);return url?<a href={url} target="_blank" rel="noopener noreferrer" className="btn btn--primary" style={{flex:1,fontSize:13}}>{storeStockStatus(store).recentIn?'Buy Now':'View at retailer'}</a>:<button className="btn btn--secondary" disabled style={{flex:1,fontSize:12}}>{store.inStock!==true?'Unavailable':'No retailer link'}</button>;}
 function storeStockStatus(store:GroceryStore){const o=store.importedOffer;return stockStatus({stock:o?o.source_stock:store.reportedStock===undefined?store.inStock:store.reportedStock,date:o?o.observed_date:store.observedDate,preorder:o?.flags.includes('preorder')});}
 function RecordedStockLabel({store}:{store:GroceryStore}){const status=storeStockStatus(store);return <div style={{fontSize:11,fontWeight:600,color:status.tone==='in'?'var(--green)':status.tone==='out'?'#B42318':'#787574'}}>{status.label}</div>;}
 function OfferFreshness({store}:{store:GroceryStore}){const o=store.importedOffer;return <div className="muted" style={{fontSize:11}}>{o?.observed_date||store.observedDate?`Last recorded: ${o?.observed_date||store.observedDate}`:'Observation date unverified'}. Confirm current price and availability.{o?.shared_page&&<div>Choose the matching variant at the retailer.</div>}{store.id&&<PriceHistoryButton id={store.id}/>}</div>;}
