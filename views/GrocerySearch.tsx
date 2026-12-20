@@ -315,7 +315,7 @@ export default function GrocerySearch({
   const renderFilterControls=(inDrawer=false)=> (<div className={`${filterStyles.controls} ${inDrawer?filterStyles.drawerControls:''}`}>
             {([
               ['brand','Brand'],['retailer','Retailer'],['category','Category'],
-              ['form','Form'],['variety','Variety'],['origin','Origin']
+              ['form','Form'],['origin','Origin']
             ] as const).map(([key,label])=>{
               const options=facets[key]||[];
               const selected=key==='form'?selectedForm:key==='category'?filterValue(key).toLowerCase():filterValue(key);
