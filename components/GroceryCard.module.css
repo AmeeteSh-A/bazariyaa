@@ -40,6 +40,42 @@ button.highlight:focus-visible {outline:2px solid var(--violet);outline-offset:2
 .bestValue .highlightPrice {color:var(--ink,#222);}
 @media(max-width:1180px){.highlights {grid-template-columns:repeat(2,minmax(0,1fr));}}
 
-.scrollOffers {overflow-y:auto;overflow-x:hidden;align-content:start;scrollbar-width:thin;scrollbar-color:var(--violet-border) transparent;scrollbar-gutter:stable;overscroll-behavior:auto;}
+.scrollOffers {
+  overflow-y: auto;
+  overflow-x: hidden;
+  align-content: start;
+  background: var(--canvas);
+  border-radius: 10px;
+  box-shadow: 0 0 0 3px var(--canvas);
+  scrollbar-width: thin;
+  scrollbar-color:var(--violet-border);
+  scrollbar-gutter: stable;
+  overscroll-behavior: auto;
+}
+.scrollOffers[tabindex="0"] {
+  overflow-y: scroll;
+}
+
+@supports selector(::-webkit-scrollbar) {
+  .scrollOffers {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+  .scrollOffers::-webkit-scrollbar {
+    width: 8px;
+  }
+  .scrollOffers::-webkit-scrollbar-track {
+    background: var(--border);
+    border-radius: 10px;
+  }
+  .scrollOffers::-webkit-scrollbar-thumb {
+    background: #a6a1b0;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .scrollOffers::-webkit-scrollbar-thumb:hover {
+    background: #817b8b;
+  }
+}
 .expandOffers {border:0;background:transparent;color:var(--violet);font-size:11px;font-weight:600;padding:4px 2px;cursor:pointer;text-align:center;}
 .expandOffers:hover {text-decoration:underline;}
