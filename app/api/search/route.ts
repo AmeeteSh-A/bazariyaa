@@ -7,7 +7,7 @@ import { groupedRows,groupSuggestions,parseCatalogQuery } from "@/lib/grocery/in
 import { admit } from "@/lib/grocery/limits";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
-const supabaseKey = process.env.SUPABASE_SECRET_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "";
+const supabaseKey = process.env.SUPABASE_SECRET_KEY || "";
 
 
 export type SearchDbRow = {
@@ -53,6 +53,7 @@ export async function GET(request: Request) {
       }finally{release();}
     }
 
+    if (!supabaseUrl || !supabaseKey) return NextResponse.json({error:"Search is temporarily unavailable."},{status:503});
     const supabase = createClient(supabaseUrl, supabaseKey);
     const parsedQuery = parseQuery(q);
     const { data, error } = await supabase.rpc("search_catalog", {
