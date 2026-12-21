@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
+import { useNavigationLoading } from '@/components/NavigationLoading';
+import { ResultsSkeleton, OfferTileSkeleton, PendingRows, SkeletonBlock, ProgressBar } from '@/components/LoadingUI';
 import {filterOverrides,filterParamKeys,hasRelaxableFilters,type FilterParam} from '@/lib/grocery/filter-state';
 import filterStyles from './GrocerySearch.module.css';
 import {filterValues,isMultiFilterKey} from '@/lib/grocery/filter-values';
@@ -62,7 +64,7 @@ export default function GrocerySearch({
   relatedFamily?: string;
 }) {
   const params = useSearchParams();
-  const router = useRouter();
+  const router = useNavigationLoading();
 
   const { items:cartItems,addMany, setCartOpen, wishes,toggleWish,recent,rememberProduct } = useCart();
 
@@ -134,6 +136,8 @@ export default function GrocerySearch({
   const [listError,setListError]=useState('');
   const [showWishlist,setShowWishlist]=useState(false);
   const [gridView,setGridView]=useState(false);
+  const {setGroceryGrid}=router;
+  useEffect(()=>{setGroceryGrid(gridView);},[gridView,setGroceryGrid]);
   const [savedCards,setSavedCards]=useState<Record<string,{product:PostgresGroceryProduct;legacy:boolean}|null>>({});
   const [savedLoading,setSavedLoading]=useState(false);
   const [savedError,setSavedError]=useState(false);
@@ -388,12 +392,12 @@ export default function GrocerySearch({
       {showWishlist&&<section className={`card ${filterStyles.savedSection}`}>
         <b>Saved products</b>
         {!wishes.length&&<p className="muted">Tap a heart on any grocery card to save it.</p>}
-        {savedLoading&&<p className="muted" role="status">Loading saved products…</p>}
+        {savedLoading&&<><ProgressBar/><span role="status" className="muted">Loading saved products…</span></>}
         {savedError&&<p role="alert">Could not load all saved products. <button className="chip" onClick={()=>setSavedRetry(v=>v+1)}>Retry</button></p>}
         <div className={filterStyles.offerGrid}>{wishes.map(key=>{
           const entry=savedCards[key];
           const row=entry&&cardOffers(entry.product.variants)[0];
-          return entry&&row?<GroceryOfferTile key={key} product={entry.product} row={row} savedKey={key} legacySave={entry.legacy}/>:<div key={key} className="card" style={{padding:12}}><p className="muted">{entry===null?'Saved offer no longer listed':savedLoading?'Loading…':'Saved offer not loaded'}</p><button className="chip" onClick={()=>toggleWish(key)}>Remove</button></div>;
+          return entry&&row?<GroceryOfferTile key={key} product={entry.product} row={row} savedKey={key} legacySave={entry.legacy}/>:savedLoading&&entry===undefined?<OfferTileSkeleton key={key}/>:<div key={key} className="card" style={{padding:12}}><p className="muted">{entry===null?'Saved offer no longer listed':savedLoading?'Loading…':'Saved offer not loaded'}</p><button className="chip" onClick={()=>toggleWish(key)}>Remove</button></div>;
         })}</div>
       </section>}
       {home&&recent.length>0&&<section aria-label="Recently viewed" className={filterStyles.homeSection}>
@@ -402,7 +406,7 @@ export default function GrocerySearch({
           const entry=savedCards[key],row=entry&&cardOffers(entry.product.variants)[0];
           return entry&&row?<a key={key} className={filterStyles.recentTile} href={offerComparisonHref(entry.product.key,row.offer.id)}>
             <VendorImage src={row.offer.image_url} alt={entry.product.title} style={{width:38,height:38,objectFit:'contain',flexShrink:0}}/><span>{entry.product.title}</span>
-          </a>:<span key={key} className="chip">{entry===null?'No longer listed':savedLoading?'Loading…':'Recently compared product'}</span>;
+          </a>:savedLoading&&entry===undefined?<div key={key} className={filterStyles.recentTile}><SkeletonBlock width={38} height={38}/><SkeletonBlock width={90}/></div>:<span key={key} className="chip">{entry===null?'No longer listed':savedLoading?'Loading…':'Recently compared product'}</span>;
         })}</div>
         {savedError&&!showWishlist&&<button className="chip" onClick={()=>setSavedRetry(v=>v+1)}>Retry loading recently compared</button>}
       </section>}
@@ -499,6 +503,8 @@ export default function GrocerySearch({
           )}
 
           {relatedFamily&&currentPage<pageCount&&<button className="chip" style={{marginBottom:12}} onClick={()=>goToPage(pageCount)}>Related products after primary results →</button>}
+          {router.pending&&<ResultsSkeleton grid={gridView}/>}
+          <div hidden={router.pending} style={router.pending?{display:'none'}:undefined}>
           {products.length ? (
             <div className={gridView?filterStyles.offerGrid:undefined} style={gridView?undefined:{display:'grid',gap:12}}>
               <div ref={gridTopRef} style={{scrollMarginTop:'20px',gridColumn:'1/-1',height:0}}/>
@@ -542,6 +548,7 @@ export default function GrocerySearch({
           {!searchError && relatedFamily && currentPage === pageCount && (
             <div id="grocery-related"><GroceryRelatedProducts source={relatedFamily}/></div>
           )}
+          </div>
 
         </div>
       </div>
@@ -583,6 +590,7 @@ export default function GrocerySearch({
       {modal === 'list' && (
         <Modal title="Smart Grocery List" subtitle="Type, paste, upload a .txt, or upload a photo of your list." onClose={closeList}>
           <label className="visually-hidden" htmlFor="glist">Grocery list</label>
+          {(isProcessingList||isExtractingText)&&<PendingRows label={isExtractingText?'Reading list image':'Finding list products'} count={2}/>}
           <textarea
             id="glist"
             value={text}
@@ -692,6 +700,7 @@ export default function GrocerySearch({
             {listFlex&&<label><input type="checkbox" checked={listExcess} onChange={e=>setListExcess(e.target.checked)}/> Allow extra quantity</label>}
             <label>Estimated delivery per retailer (AED, optional)<input type="number" min={0} max={1000} step="0.01" value={listFee} onChange={e=>setListFee(e.target.value)} placeholder="Unknown"/></label>
             <button className="chip" disabled={listOptimizing} onClick={()=>void optimizeList()}>{listOptimizing?'Checking catalog…':'Compare list options'}</button>
+            {listOptimizing&&<PendingRows label="Comparing list options" count={2}/>}
             {(listError||listPlans.some(p=>p.missing.length>0))&&!listFatChange&&normalizedListItems.some(i=>/\blow[- ]fat\b.*\bmilk\b/i.test(i.listingTitle))&&<button className="chip" onClick={()=>{setListFatChange(true);setListError('Full-cream fallback enabled. Compare list options again to review.');}}>Consider full-cream milk if needed</button>}{listPlans.map(p=>{const summary=shoppingPlanSummary(p,normalizedListItems,listEstimate);return summary?<button key={p.id} className="chip" aria-pressed={listPlan?.id===p.id} style={{whiteSpace:'normal',textAlign:'left'}} onClick={()=>setListPlan(p)}>{p.label} · {inr(summary.products)} products · {summary.stores} retailers · {p.missing.length} kept{planCaveat(p)?' · '+planCaveat(p):''}{summary.total!==null?' · '+inr(summary.total)+' estimated total':''}<br/><small>{summary.products<subtotal(normalizedListItems)?`${inr(subtotal(normalizedListItems)-summary.products)} below original recorded product total`:summary.products===subtotal(normalizedListItems)?'Same recorded product total':`${inr(summary.products-subtotal(normalizedListItems))} above original recorded product total`}</small></button>:null;})}
             {selectedListSummary&&<><b>Selected plan (review)</b>{listPlan&&<PlanReview plan={listPlan} original={normalizedListItems}/>} {selectedListSummary.rows.map(i=><p key={i.id} style={{fontSize:12}}>{i.listingTitle} · {i.storeName} · {i.qty} × {i.sizeLabel} · {inr(i.price*i.qty)}</p>)}<button className="chip" onClick={()=>setListPlan(null)}>Keep original selections</button></>}
           </section>}

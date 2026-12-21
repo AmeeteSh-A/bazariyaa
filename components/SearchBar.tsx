@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import Link from "next/link";
-import { useRouter, usePathname } from "next/navigation";
+import Link from "@/components/NavigationLoading";
+import { usePathname } from "next/navigation";
+import { useNavigationLoading } from "@/components/NavigationLoading";
+import { PendingRows } from "@/components/LoadingUI";
 import { SearchIcon } from "./Icons";
 import { VendorImage } from "./VendorImage";
 import GroceryDiscoverySearchBar from "./GroceryDiscoverySearchBar";
@@ -49,7 +51,7 @@ function LegacySearchBar({
 
   const containerRef = useRef<HTMLDivElement>(null);
   const isUserTypingRef = useRef(false);
-  const router = useRouter();
+  const router = useNavigationLoading();
   const pathname = usePathname();
 
   const isGrocery =
@@ -176,7 +178,7 @@ function LegacySearchBar({
           className="search__drop"
           style={{ boxShadow: "0 12px 48px rgba(0,0,0,0.15)", border: "1px solid var(--border)" }}
         >
-          {loading && !results && <div className="search__label">Searching {isGrocery ? "groceries" : "catalog"}...</div>}
+          {loading && <div className="search__label"><PendingRows label={isGrocery?"Searching groceries":"Searching catalog"}/></div>}
 
           {!loading && results && results.normalized_query && results.normalized_query.toLowerCase() !== query.trim().toLowerCase() && (
             <div className="search__label" style={{ color: "var(--violet)" }}>

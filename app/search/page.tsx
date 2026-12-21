@@ -1,6 +1,6 @@
 import { getSearchResults } from '@/lib/api';
 import { ProductCard } from '@/components/ProductCard';
-import Link from 'next/link';
+import Link from '@/components/NavigationLoading';
 
 export const revalidate = 0; 
 

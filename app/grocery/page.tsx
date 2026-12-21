@@ -2,6 +2,7 @@ import { Suspense } from 'react';
 import { redirect } from 'next/navigation';
 
 import GrocerySearch from '@/views/GrocerySearch';
+import Loading from './loading';
 
 
 import { searchIntegratedGroceries, groupedBrowseRows } from '@/lib/grocery/integrated-search';
@@ -215,17 +216,7 @@ export default async function Page({
 
   return (
     <Suspense
-      fallback={
-        <div
-          className="container"
-          style={{
-            padding: '64px 0',
-            textAlign: 'center'
-          }}
-        >
-          Loading shelves...
-        </div>
-      }
+      fallback={<Loading/>}
     >
         <GrocerySearch
           navigation={navigation}

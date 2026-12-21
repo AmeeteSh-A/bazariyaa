@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/NavigationLoading';
 import { usePathname } from 'next/navigation';
 import { useCompare } from '@/context/CompareContext';
 import { CloseIcon, CompareIcon, MenuIcon } from './Icons';

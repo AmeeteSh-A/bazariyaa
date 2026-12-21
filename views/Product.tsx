@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
+import Link from '@/components/NavigationLoading';
 import { ComparisonMatrix } from '@/components/ComparisonMatrix';
 import { FaqList } from '@/components/FaqList';
 import { ProductCard } from '@/components/ProductCard';

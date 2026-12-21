@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { Layout } from '@/components/Layout';
+import { NavigationLoadingProvider } from '@/components/NavigationLoading';
 import { CompareProvider } from '@/context/CompareContext';
 import './styles/tokens.css';
 import './styles/global.css';
@@ -19,7 +20,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body>
         <CompareProvider>
-          <Layout>{children}</Layout>
+          <NavigationLoadingProvider><Layout>{children}</Layout></NavigationLoadingProvider>
         </CompareProvider>
       </body>
     </html>

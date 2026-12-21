@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { useRouter } from 'next/navigation';
+import { useNavigationLoading } from '@/components/NavigationLoading';
+import { PendingRows } from '@/components/LoadingUI';
 import { SearchIcon } from './Icons';
 import { VendorImage } from './VendorImage';
 import { groceryHref, validGroceryHref, type Suggestion, type SuggestionGroup } from '@/lib/grocery/discovery';
@@ -38,7 +39,7 @@ function legacyGroups(data:any,query:string):SuggestionGroup[] {
 }
 
 export default function GroceryDiscoverySearchBar({placeholder,initialValue='',size}:{placeholder?:string;initialValue?:string;size?:'sm'|'md'}) {
-  const router=useRouter();
+  const router=useNavigationLoading();
   const listId=useId();
   const container=useRef<HTMLDivElement>(null);
   const input=useRef<HTMLInputElement>(null);
@@ -140,7 +141,7 @@ export default function GroceryDiscoverySearchBar({placeholder,initialValue='',s
         </div>)}
       </div>
       {correction&&resolvedQuery===query.trim()&&<div className="search__label" style={{color:'var(--violet)'}}>Showing matches for {correction}</div>}
-      {loading&&<div className="search__label" role="status">Searching groceries…</div>}
+      {loading&&<div className="search__label"><PendingRows label="Searching groceries"/></div>}
       {!loading&&failed&&<div className="search__label" role="alert">Suggestions unavailable. You can still search.</div>}
       {!loading&&!failed&&query.trim().length>=2&&!options.length&&resolvedQuery===query.trim()&&<div className="search__label">No suggestions found.</div>}
       {query.trim().length===1&&<div className="search__label">Type at least two characters.</div>}

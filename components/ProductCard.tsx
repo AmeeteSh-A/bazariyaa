@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import Link from '@/components/NavigationLoading';
 import type { Product } from '@/types';
 import { money, sparkPoints } from '@/utils/format';
 

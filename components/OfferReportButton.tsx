@@ -1,4 +1,5 @@
 'use client';
+import { ProgressBar } from './LoadingUI';
 import {useState, type FormEvent} from 'react';
 import {createPortal} from 'react-dom';
 import {Modal} from './Modal';
@@ -37,7 +38,7 @@ export function OfferReportButton({id,title,retailer}:{id:string;title:string;re
         </select></label>
         <label style={{display:'grid',gap:6}}>Details {reason==='other'?'(required)':'(optional)'}<textarea value={details} onChange={e=>setDetails(e.target.value)} maxLength={1000} required={reason==='other'} disabled={busy} rows={4} placeholder="Tell us what is wrong with this offer." style={{width:'100%',padding:8,border:'1px solid var(--border)',borderRadius:8,resize:'vertical'}}/></label>
         {message&&<p role="alert" style={{color:'var(--red)'}}>{message}</p>}
-        <button type="submit" className="btn btn--primary" disabled={busy}>{busy?'Submitting…':'Submit report'}</button>
+        {busy&&<ProgressBar/>}<button type="submit" className="btn btn--primary" disabled={busy}>{busy?'Submitting…':'Submit report'}</button>
       </form>}
     </Modal>,document.body)}
   </>;

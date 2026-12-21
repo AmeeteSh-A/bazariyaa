@@ -2,6 +2,7 @@
 import { useEffect,useState,useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Modal } from './Modal';
+import { HistorySkeleton } from './LoadingUI';
 import { VendorImage } from './VendorImage';
 import { useCart } from './Cart';
 import type { getOfferHistory } from '@/offer-actions';
@@ -50,7 +51,7 @@ export function OfferHistoryDialog({id,onClose,initialResult}:{id:string;onClose
  // Portal to body, outside the card's containing block and stacking context.
  if(typeof document==='undefined')return null;
  return createPortal(<div onClick={e=>e.stopPropagation()}><Modal title="Price history" subtitle="Recorded retailer observations" onClose={onClose}>
- {!result?<p role="status">Loading price history…</p>:'error' in result?<div role="alert"><p>{result.error}</p><button type="button" className="btn btn--secondary" onClick={()=>setAttempt(n=>n+1)}>Try again</button></div>:!offer?<p>Offer no longer available.</p>:<>
+ {!result?<HistorySkeleton/>:'error' in result?<div role="alert"><p>{result.error}</p><button type="button" className="btn btn--secondary" onClick={()=>setAttempt(n=>n+1)}>Try again</button></div>:!offer?<p>Offer no longer available.</p>:<>
  <div style={{display:'flex',gap:12,alignItems:'center',marginBottom:12}}><VendorImage src={offer.image_url} alt={offer.title} style={{width:80,height:80,flexShrink:0,objectFit:'contain',background:'#fff',borderRadius:8}}/><div style={{minWidth:0,overflowWrap:'anywhere'}}><b>{offer.title}</b><p className="muted" style={{fontSize:12}}>{offer.retailer} · {packLabel(offer)}</p><strong style={{fontSize:20}}>{offer.price==null?'Price unavailable':inr(Number(offer.price))}</strong><p className="muted" style={{fontSize:12}}>{offer.observed_date?`Last recorded: ${displayHistoryDate(offer.observed_date)}`:'Observation date unverified'}</p><p style={{fontSize:12}}>{stockStatus({stock:offer.source_stock,date:offer.observed_date,preorder:offer.flags.includes('preorder')}).label}</p></div></div>
  {offer.shared_page&&<p className="muted">Select the matching variant at the retailer.</p>}
  <div className="row" style={{gap:8,flexWrap:'wrap',margin:'12px 0'}}>{qty>0?<><button type="button" className="chip" aria-label="Remove one pack" onClick={()=>setQty(id,qty-1)}>−</button><b>{qty}</b><button type="button" className="chip" aria-label="Add one pack" disabled={!item||qty>=1000} onClick={()=>setQty(id,qty+1)}>+</button></>:<button type="button" className="btn btn--primary" disabled={!item} onClick={()=>item&&addToCart(item)}>Add to Cart</button>}<button type="button" className="chip" onClick={()=>toggleWish(id)}>{wishes.includes(id)?'Saved':'Save'}</button>{safeUrl(offer.product_url)&&<a className="chip" href={safeUrl(offer.product_url)} target="_blank" rel="noopener noreferrer">View at retailer</a>}</div>
@@ -90,7 +91,7 @@ export function OfferHistoryIcon({id}:{id:string}){
        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 3v18h18M6 15l5-5 4 3 6-7"/></svg>
      </button>
      {preview&&!open&&<div style={{position:'absolute',right:0,...(above?{bottom:'100%'}:{top:'100%'}),width:'min(320px,calc(100vw - 32px))',maxHeight:'min(45vh,360px)',overflowY:'auto',zIndex:100,background:'#fff',border:'1px solid var(--border)',borderRadius:12,boxShadow:'0 8px 30px #0002',padding:8}}>
-       {!result?<p role="status" style={{padding:8,fontSize:12}}>Loading price history…</p>:'error' in result?<p style={{padding:8,fontSize:12}}>{result.error} Click to retry.</p>:<History points={result.history}/>}
+       {!result?<HistorySkeleton compact/>:'error' in result?<p style={{padding:8,fontSize:12}}>{result.error} Click to retry.</p>:<History points={result.history}/>}
      </div>}
    </div>
    {open&&<OfferHistoryDialog id={id} initialResult={result} onClose={()=>{setOpen(false);setPreview(false);}}/>}

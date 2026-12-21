@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import Link from '@/components/NavigationLoading';
 
 export default function NotFound() {
   return (
