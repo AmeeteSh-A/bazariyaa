@@ -288,7 +288,7 @@ export function GroceryCard({
       }}
     >
       <div ref={productColumn} className="gcard__product" style={{ alignItems: isDense ? 'flex-start' : 'center' }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flexShrink: 0, alignItems: 'stretch' }}>
+        <div className="gcard__media" style={{ display: 'flex', flexDirection: 'column', gap: 6, flexShrink: 0, alignItems: 'stretch' }}>
           <a
             href={safeUrl(activeStore.url)||undefined}
             target="_blank"
@@ -335,12 +335,12 @@ export function GroceryCard({
           </nav>}
         </div>
 
-        <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column' }}>
-          <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div className="gcard__copy" style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column' }}>
+          <div className="row gcard__heading" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <h3 className="gcard__title" style={{ margin: 0 }}>{onExpand?<button type="button" onClick={()=>{if(!expanded)onExpand(p);}} style={{font:"inherit",color:"inherit",background:"none",border:0,padding:0,cursor:"pointer",textAlign:"left"}}>{p.title}</button>:p.title}</h3>
           </div>
           {showOthers&&<span style={{fontSize:11,fontWeight:600,color:groupMatches?'#197451':'var(--faint)',marginTop:5}}>{groupMatches?'Matches filters':'Other result · outside filters'}</span>}
-          <div aria-label="Filter retailer offers" style={{display:'grid',gap:9,marginTop:10,minWidth:0}}>
+          <div className="gcard__facets" aria-label="Filter retailer offers" style={{display:'grid',gap:9,marginTop:10,minWidth:0}}>
             {fields.map(field=><div key={field} role="group" aria-label={fieldLabel[field]} style={{display:'grid',gap:4,minWidth:0}}>
               <span style={{fontSize:11,fontWeight:600,color:'var(--faint)'}}>{fieldLabel[field]}</span>
               <div className="row" style={{gap:5,flexWrap:'wrap'}}>
@@ -366,7 +366,7 @@ export function GroceryCard({
             {!hasPreferred ? (current.pack.kind==='approx'&&current.pack.min===preferredQuantity.value&&current.pack.unit===preferredQuantity.unit ? `Requested size is available as ${current.pack.label}; actual weight may vary.` : `Requested exact ${formatNormalizedUnit(preferredQuantity.value,preferredQuantity.unit)} is not available in these offers.`) :
             matchPreferred(current,preferredQuantity,packPattern) ? 'Requested pack selected' : `Requested ${formatNormalizedUnit(preferredQuantity.value,preferredQuantity.unit)} · viewing another pack`}
           </div>}
-          <div className="row" style={{ marginTop: isDense ? 10 : 12 }}>
+          <div className="row gcard__unit" style={{ marginTop: isDense ? 10 : 12 }}>
             <div className={`info info--violet tip ${styles.unitPrice}`} tabIndex={0}>
               <b style={{ fontVariantNumeric: 'tabular-nums' }}>{readableUnitPrice(current)}</b>
               <span>Unit price</span>
@@ -375,7 +375,7 @@ export function GroceryCard({
         </div>
       </div>
 
-      <div ref={priceColumn} style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
+      <div ref={priceColumn} className="gcard__price-column" style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <div style={{ fontSize: 24, fontWeight: 700, letterSpacing: '-0.035em', lineHeight: 1.1, fontVariantNumeric: 'tabular-nums' }}>
             {inr(activeStore.price)}
@@ -397,7 +397,7 @@ export function GroceryCard({
         </div>}
       </div>
 
-      <div className={styles.retailers} style={{minWidth:0,width:'100%'}}>
+      <div className={styles.retailers+" gcard__retailers"} style={{minWidth:0,width:'100%'}}>
         <div ref={retailerHeader} className="row" style={{justifyContent:'space-between',gap:5,flexWrap:'wrap',marginBottom:8}}>
           <span style={{fontSize:10,fontWeight:700,letterSpacing:'0.04em',color:'var(--green)'}}>{storeCount===1?'RETAILER OFFER':storeCount+' RETAILER OFFERS'}</span>
           <label className={styles.sort}>Sort by: <select value={cardSort} onChange={e=>{setSelectedKey(current.key);setCardSort(e.target.value as CardSort);setHoveredKey(null);}}>
@@ -407,7 +407,7 @@ export function GroceryCard({
             <option value="size">Size</option><option value="retailer">Retailer</option>
           </select></label>
         </div>
-        <div ref={retailerGrid} className={`${styles.retailerGrid} ${!showMore?styles.scrollOffers:''}`} style={{gridTemplateColumns:`repeat(${storeCols}, minmax(0, 1fr))`,gridAutoRows:canExpand&&!showMore?rowPixels:undefined,maxHeight:showMore?undefined:scrollHeight}} aria-label="Retailer offers" tabIndex={canExpand&&!showMore?0:undefined} onScroll={()=>setHoveredKey(null)}>
+        <div ref={retailerGrid} className={`gcard__retailer-grid ${styles.retailerGrid} ${!showMore?styles.scrollOffers:''}`} style={{gridTemplateColumns:`repeat(${storeCols}, minmax(0, 1fr))`,gridAutoRows:canExpand&&!showMore?rowPixels:undefined,maxHeight:showMore?undefined:scrollHeight}} aria-label="Retailer offers" tabIndex={canExpand&&!showMore?0:undefined} onScroll={()=>setHoveredKey(null)}>
           {shown.map(o=>{
             const s=o.offer,selected=o.key===current.key,hovered=hoveredKey===o.key,isOut=displayStock(s)===false;
             const matchesFilters=o.offer.catalogOffer?.browse_filter_match===true;
@@ -439,7 +439,7 @@ export function GroceryCard({
         </div>
       </div>
 
-      <div ref={actionColumn} style={{display:'grid',gap:6,minWidth:0,width:'100%'}}>
+      <div ref={actionColumn} className="gcard__actions" style={{display:'grid',gap:6,minWidth:0,width:'100%'}}>
         {activeStore.importedOffer?.shared_page&&<small className="muted">Choose the matching variant at the retailer.</small>}
         <div className="row" style={{gap:6,justifyContent:'center',flexWrap:'wrap'}}>
           {activeStore.id&&<OfferHistoryIcon key={`history:${activeStore.id}`} id={activeStore.id}/>}
@@ -720,7 +720,7 @@ export function makeBasketItem(store:GroceryStore,groupKey:string,title:string,v
 }
 export function BasketControl({item}:{item:CartItem|null}) {
  const {items,addToCart,updateQty}=useCart();const qty=item?items.find(i=>i.id===item.id)?.qty||0:0;
- return qty>0&&item?<div className="row" style={{flex:1,justifyContent:'space-between',gap:3}}><button className="chip" aria-label="Remove one pack" onClick={()=>updateQty(item.id,-1)}>−</button><b aria-live="polite">{qty}</b><button className="chip" disabled={!item.storeUrl||qty>=1000} aria-label="Add one pack" onClick={()=>addToCart(item)}>+</button></div>:<button className="btn btn--secondary" disabled={!item||!item.storeUrl} onClick={()=>{if(item)addToCart(item);}} style={{flex:1,padding:'8px 0',fontSize:13}}>Add to Cart</button>;
+ return qty>0&&item?<div className="row grocery-quantity-control" style={{flex:1,justifyContent:'space-between',gap:3}}><button className="chip" aria-label="Remove one pack" onClick={()=>updateQty(item.id,-1)}>−</button><b aria-live="polite">{qty}</b><button className="chip" disabled={!item.storeUrl||qty>=1000} aria-label="Add one pack" onClick={()=>addToCart(item)}>+</button></div>:<button className="btn btn--secondary" disabled={!item||!item.storeUrl} onClick={()=>{if(item)addToCart(item);}} style={{flex:1,padding:'8px 0',fontSize:13}}>Add to Cart</button>;
 }
 export function BuyLink({store}:{store:GroceryStore}){const url=safeUrl(store.url);return url?<a href={url} target="_blank" rel="noopener noreferrer" className="btn btn--primary" style={{flex:1,fontSize:13}}>{storeStockStatus(store).recentIn?'Buy Now':'View at retailer'}</a>:<button className="btn btn--secondary" disabled style={{flex:1,fontSize:12}}>{store.inStock!==true?'Unavailable':'No retailer link'}</button>;}
 function storeStockStatus(store:GroceryStore){const o=store.importedOffer;return stockStatus({stock:o?o.source_stock:store.reportedStock===undefined?store.inStock:store.reportedStock,date:o?o.observed_date:store.observedDate,preorder:o?.flags.includes('preorder')});}

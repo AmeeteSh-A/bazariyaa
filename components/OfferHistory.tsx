@@ -90,7 +90,7 @@ export function OfferHistoryIcon({id}:{id:string}){
        onClick={()=>{setPreview(false);setOpen(true);}}>
        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 3v18h18M6 15l5-5 4 3 6-7"/></svg>
      </button>
-     {preview&&!open&&<div style={{position:'absolute',right:0,...(above?{bottom:'100%'}:{top:'100%'}),width:'min(320px,calc(100vw - 32px))',maxHeight:'min(45vh,360px)',overflowY:'auto',zIndex:100,background:'#fff',border:'1px solid var(--border)',borderRadius:12,boxShadow:'0 8px 30px #0002',padding:8}}>
+     {preview&&!open&&<div className="grocery-history-preview" style={{position:'absolute',right:0,...(above?{bottom:'100%'}:{top:'100%'}),width:'min(320px,calc(100vw - 32px))',maxHeight:'min(45vh,360px)',overflowY:'auto',zIndex:100,background:'#fff',border:'1px solid var(--border)',borderRadius:12,boxShadow:'0 8px 30px #0002',padding:8}}>
        {!result?<HistorySkeleton compact/>:'error' in result?<p style={{padding:8,fontSize:12}}>{result.error} Click to retry.</p>:<History points={result.history}/>}
      </div>}
    </div>

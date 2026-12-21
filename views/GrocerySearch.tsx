@@ -95,6 +95,8 @@ export default function GrocerySearch({
   const resetListOptimization=()=>{listOptRevision.current++;setListPlans([]);setListPlan(null);setListOptimizing(false);};
   useEffect(()=>{resetListOptimization();},[listSummary,listFlex,listExcess,listSingle,listSplit,listBrandSub,listUnconfirmed,listFatChange,listFee]);
 
+  const [mobileCategoriesOpen,setMobileCategoriesOpen]=useState(false);
+  const mobileFilterButtonRef=useRef<HTMLButtonElement>(null);
   const [filterError,setFilterError]=useState('');
   const [filtersPastViewport,setFiltersPastViewport]=useState(false);
   const [filterDrawerOpen,setFilterDrawerOpen]=useState(false);
@@ -102,8 +104,7 @@ export default function GrocerySearch({
   const inlineFiltersRef=useRef<HTMLDivElement>(null);
   const drawerRef=useRef<HTMLDialogElement>(null);
   const filterButtonRef=useRef<HTMLButtonElement>(null);
-  // Only show the floating shortcut once the normal filters have scrolled
-  // above the header. The inline section always stays in the document flow.
+
   useEffect(()=>{
     const section=inlineFiltersRef.current;
     if(!section)return;
@@ -130,6 +131,7 @@ export default function GrocerySearch({
       document.body.style.overflow=overflow;
       const button=filterButtonRef.current;
       if(button?.isConnected)button.focus({preventScroll:true});
+      else if(mobileFilterButtonRef.current?.getClientRects().length)mobileFilterButtonRef.current.focus({preventScroll:true});
       else inlineFiltersRef.current?.focus({preventScroll:true});
     };
   },[filterDrawerOpen]);
@@ -201,6 +203,7 @@ export default function GrocerySearch({
 
   const navigateCategory = (path: string) => {
   setExpandKey('');
+  setMobileCategoriesOpen(false);
 
   if (!path) {
     router.push('/grocery', {
@@ -349,7 +352,7 @@ export default function GrocerySearch({
 
 
   return (
-    <div className="container container--wide">
+    <div className="container container--wide grocery-page">
       <section className="gs-hero">
         <div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
@@ -374,7 +377,7 @@ export default function GrocerySearch({
             />
           </div>
 
-          <div className="row" style={{ marginTop: 16, fontSize: 20 }}>
+          <div className="row grocery-list-shortcut" style={{ marginTop: 16, fontSize: 20 }}>
             <span className="muted" style={{ fontWeight: 500 }}>Have a grocery list?</span>
             <button type="button" className="chip" onClick={() => setModal('list')}><ListIcon size={18} color="var(--violet)" />Add List</button>
           </div>
@@ -382,7 +385,7 @@ export default function GrocerySearch({
         <div className="gs-hero__banner"><img src="/assets/grocery/hero-banner.png" alt="Happy shopper next to Bazariyaa review badges" /></div>
       </section>
 
-      <div className={filterStyles.homeLinks}>
+      <div className={filterStyles.homeLinks+" grocery-home-links"}>
         <button className={filterStyles.savedButton} type="button" aria-expanded={showWishlist} onClick={()=>setShowWishlist(v=>!v)}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8L12 21l8.8-8.6a5.5 5.5 0 0 0 0-7.8Z"/></svg>
           Saved products <b>{wishes.length}</b>
@@ -412,6 +415,12 @@ export default function GrocerySearch({
       </section>}
       {home&&(facets.retailer||[]).length>0&&<section aria-label="Browse retailers" className={filterStyles.homeSection}><b>Browse by retailer</b><div className={`scroll-x ${filterStyles.recentRow}`}>{facets.retailer.map((r:any)=><button key={r.value} className={`chip ${filterStyles.retailerChip}`} onClick={()=>updateUrl({retailer:r.value,expand:null,listing:null})}><RetailerLogo name={String(r.value)}/>{r.label||r.value}</button>)}</div></section>}
       <div className="gs-layout">
+        <div className="grocery-category-shell">
+          <button type="button" className="grocery-mobile-category-trigger" aria-expanded={mobileCategoriesOpen} aria-controls="grocery-category-panel" onClick={()=>setMobileCategoriesOpen(v=>!v)}>
+            <span><b>Categories</b><small>{navigation.find(node=>node.id===sidebarPath)?.label||activeNavLabel||'All groceries'}</small></span>
+            <span className="grocery-mobile-chevron"><ChevronRight size={18}/></span>
+          </button>
+          <div id="grocery-category-panel" className="grocery-category-panel" data-mobile-open={mobileCategoriesOpen}>
         {navigationError ? (
   <aside className="gs-side">
     <p className="muted">
@@ -434,8 +443,10 @@ export default function GrocerySearch({
     onNavigate={navigateCategory}
   />
 )}
+          </div>
+        </div>
 
-        <div style={{ minWidth: 0 }}>
+        <div className="grocery-results" style={{ minWidth: 0 }}>
           <div ref={inlineFiltersRef} tabIndex={-1} className={filterStyles.inlineFilters}>
 
           <div className="row" style={{ justifyContent: 'space-between', marginBottom: 18 }}>
@@ -456,7 +467,11 @@ export default function GrocerySearch({
 
           <p className="muted" style={{fontSize:12}}>{total.toLocaleString()} product groups · {(searchResults?.offer_total??total).toLocaleString()} retailer offers. Choose a pack and retailer to compare recorded prices.</p>
           <div className={filterStyles.filterAndView}>
-          <div className={filterStyles.inlineCard}>
+          <button type="button" ref={mobileFilterButtonRef} className="grocery-mobile-filter-trigger" aria-haspopup="dialog" aria-expanded={filterDrawerOpen} onClick={()=>setFilterDrawerOpen(true)}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="white"/><circle cx="15" cy="12" r="2" fill="white"/><circle cx="10" cy="18" r="2" fill="white"/></svg>
+            <span>Filters{canShowOthers&&<small> · Applied</small>}</span>
+          </button>
+          <div className={filterStyles.inlineCard+" grocery-desktop-filters"}>
             <button type="button" className={filterStyles.filterToggle} aria-expanded={filterExpanded} aria-controls="grocery-inline-filter-controls" onClick={()=>setFilterExpanded(v=>!v)}>
               <span>Filters{canShowOthers&&<small className={filterStyles.appliedMark}> · Applied</small>}</span>
               <span className={filterStyles.filterArrow} data-open={filterExpanded}><ChevronRight size={18}/></span>
@@ -554,14 +569,14 @@ export default function GrocerySearch({
       </div>
 
       {filtersPastViewport&&<button
-        ref={filterButtonRef} type="button" className={filterStyles.floatingFilters}
+        ref={filterButtonRef} type="button" className={filterStyles.floatingFilters+" grocery-mobile-floating-filters"}
         aria-label="Open filters" title="Filters" aria-haspopup="dialog" aria-expanded={filterDrawerOpen}
         onClick={()=>setFilterDrawerOpen(true)}>
         <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
           <path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="var(--surface,#fff)"/><circle cx="15" cy="12" r="2" fill="var(--surface,#fff)"/><circle cx="10" cy="18" r="2" fill="var(--surface,#fff)"/>
         </svg>
       </button>}
-      {filterDrawerOpen&&<dialog ref={drawerRef} className={filterStyles.drawer} aria-labelledby="grocery-filter-title"
+      {filterDrawerOpen&&<dialog ref={drawerRef} className={filterStyles.drawer+" grocery-filter-sheet"} aria-labelledby="grocery-filter-title"
         onCancel={e=>{e.preventDefault();setFilterDrawerOpen(false);}}
         onClick={e=>{if(e.target===e.currentTarget)setFilterDrawerOpen(false);}}>
         <div className={filterStyles.drawerInner}>
@@ -569,13 +584,13 @@ export default function GrocerySearch({
             <h2 className="h3" id="grocery-filter-title">Filters</h2>
             <button className="icon-btn" type="button" aria-label="Close filters" onClick={()=>setFilterDrawerOpen(false)}><CloseIcon size={20}/></button>
           </div>
-          <div className={filterStyles.drawerBody}>
+          <div className={filterStyles.drawerBody+" grocery-filter-sheet-body"}>
             <div className={filterStyles.drawerGroup}>
               {renderSort()}
             </div>
             {renderFilterControls(true)}
           </div>
-          <div className={filterStyles.drawerFooter}>
+          <div className={filterStyles.drawerFooter+" grocery-filter-sheet-footer"}>
             <button type="button" className="btn btn--primary btn--block" onClick={()=>setFilterDrawerOpen(false)}>View {total.toLocaleString()} results</button>
           </div>
         </div>
@@ -721,6 +736,7 @@ function CartButton() {
   const { setCartOpen, totalItems,totalPrice } = useCart();
   return (
     <button
+      className="grocery-cart-fab"
       onClick={() => setCartOpen(true)}
       aria-label={`Open basket, ${totalItems} packs, ${inr(totalPrice)}`} title={`${totalItems} packs · ${inr(totalPrice)} (products)`}
       style={{

@@ -44,4 +44,14 @@
 @media(max-width:860px) { .layout { grid-template-columns: 1fr; gap: 12px; } .side { display:none; } }
 @media(max-width:640px) { .comparison { grid-template-columns: 1fr; padding: 16px; } .comparison > :nth-child(n) { grid-column:auto; grid-row:auto; } }
 @media(max-width:480px) { .grid {grid-template-columns: repeat(2,minmax(0,1fr)); gap:8px;} }
+@media(max-width:640px) {
+ .page { padding-top: 14px; padding-bottom: 46px; }
+ .hero { padding-top: 12px; padding-bottom: 20px; }
+ .grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+ .tile { padding:8px; }
+ .tile > :first-child { height:104px!important; }
+ .comparison { padding:12px; gap:10px; }
+ .picture { width:35%; }
+ .picture > :first-child { height:104px!important; }
+}
 @media(prefers-reduced-motion:reduce) { .block,.progress::after,.imageLoading { animation:none; } }

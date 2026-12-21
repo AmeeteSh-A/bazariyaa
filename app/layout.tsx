@@ -4,6 +4,7 @@ import { NavigationLoadingProvider } from '@/components/NavigationLoading';
 import { CompareProvider } from '@/context/CompareContext';
 import './styles/tokens.css';
 import './styles/global.css';
+import './styles/mobile.css';
 
 export const metadata: Metadata = {
   title: 'Bazariyaa',

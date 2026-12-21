@@ -27,8 +27,8 @@ export function GroceryOfferTile({product, row, showOthers=false, cheapest=false
   const item=makeBasketItem(store,product.key,product.title,row.variant,row.size);
   const href=offerComparisonHref(product.key,id);
   const unit=readableUnitPrice(row);
-  return <article className={`card ${styles.tile} ${out?styles.out:''} ${showOthers&&matches?styles.match:''}`}>
-    <div className={styles.picture}>
+  return <article className={`card grocery-offer-tile ${styles.tile} ${out?styles.out:''} ${showOthers&&matches?styles.match:''}`}>
+    <div className={styles.picture+" grocery-offer-picture"}>
       <a href={href} onClick={()=>rememberProduct(product.key)} aria-label={`Compare ${store.listing_title}`}>
         <VendorImage src={store.image_url} alt={store.listing_title||product.title} style={{width:'100%',height:'100%',objectFit:'contain'}}/>
       </a>
@@ -46,8 +46,8 @@ export function GroceryOfferTile({product, row, showOthers=false, cheapest=false
     <strong className={styles.price}>{inr(store.price)}</strong>
     {unit!=='—'&&<small className={styles.unit}>{unit}</small>}
     <CardStockLabel store={store}/>
-    <div className={styles.actions}>
-      {id&&<div className={styles.icons}><OfferHistoryIcon id={id}/><OfferReportButton id={id} title={store.listing_title} retailer={store.name}/></div>}
+    <div className={styles.actions+" grocery-offer-actions"}>
+      {id&&<div className={styles.icons+" grocery-offer-icons"}><OfferHistoryIcon id={id}/><OfferReportButton id={id} title={store.listing_title} retailer={store.name}/></div>}
       <BasketControl item={item}/>
       <BuyLink store={store}/>
     </div>
