@@ -1,5 +1,7 @@
 import { Suspense } from 'react';
 import { redirect } from 'next/navigation';
+import { resolveOfferAliases } from '@/lib/grocery/offer-aliases';
+import { isBrowseId } from '@/lib/grocery/offer-types';
 
 import GrocerySearch from '@/views/GrocerySearch';
 import Loading from './loading';
@@ -37,6 +39,21 @@ export default async function Page({
       ? String(params[key])
       : '';
 
+  // Old bookmarks and selected retailer links retain their search parameters.
+  const aliasKeys=['offer','listing','type','expand'];
+  const aliasIds=aliasKeys.map(get).filter(isBrowseId);
+  if(aliasIds.length){
+    let aliases=new Map<string,string>();
+    try{aliases=await resolveOfferAliases(aliasIds);}catch(e){console.error('Offer alias lookup',e);}
+    if(aliases.size){
+      const next=new URLSearchParams();
+      for(const [key,val] of Object.entries(params)){
+        if(typeof val==='string')next.set(key,aliasKeys.includes(key)?aliases.get(val)||val:val);
+        else if(Array.isArray(val))for(const v of val)next.append(key,v);
+      }
+      redirect('/grocery?'+next.toString());
+    }
+  }
   const q = get('q');
   const exact = get('exact') === '1';
 

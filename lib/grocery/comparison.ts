@@ -42,10 +42,10 @@ export function matchesSavedOffer(i:CartItem,o:GroupedOffer,next:CartItem){
  const packOk=old&&actual?old.value===actual.value&&old.unit===actual.unit:!old&&!actual&&same(i.sizeLabel.replace(/\s*·\s*unverified$/i,''),next.sizeLabel);
  return !!packOk&&same(i.listingTitle,o.title)&&same(i.storeName,o.retailer)&&(!i.productId||i.productId===o.product_id)&&safeUrl(i.storeUrl)===next.storeUrl;
 }
-export function requirementsFromOffers(items:CartItem[],sources:GroupedOffer[],candidates:GroupedOffer[],prefs:Preferences):Requirement[]{
+export function requirementsFromOffers(items:CartItem[],sources:GroupedOffer[],candidates:GroupedOffer[],prefs:Preferences,aliases:ReadonlyMap<string,string>=new Map()):Requirement[]{
  const map=new Map(sources.map(o=>[o.offer_id,o]));
  return items.map(i=>{
-  const source=map.get(i.id),next=source&&currentOfferItem(source,i.qty);
+  const source=map.get(aliases.get(i.id)||i.id),next=source&&currentOfferItem(source,i.qty);
   const tentative=source&&prefs.shoppingIntent&&prefs.allowUnconfirmed?tentativeFruitPack(source):null;
   const existingPack=parseSize(i.sizeKey);
   // An unknown package can be retained as itself, never compared to another unknown package.

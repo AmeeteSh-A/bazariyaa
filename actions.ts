@@ -1,5 +1,6 @@
 'use server';
 import { serverSupabase } from '@/lib/supabaseServer';
+import { resolveOfferAliases } from '@/lib/grocery/offer-aliases';
 import { admit } from '@/lib/grocery/limits';
 import { resolveUnifiedList } from '@/offer-actions';
 import { isBrowseId } from '@/lib/grocery/offer-types';
@@ -19,18 +20,35 @@ async function groupedLookup(field:'offer_id'|'display_group'|'department',ids:s
  }}return out;
 }
 const validIds=(items:CartItem[])=>items.map(i=>i.id).filter(id=>uuid(id)||isBrowseId(id));
+async function resolveBasketSources(items:CartItem[]){
+ const ids=validIds(items),aliases=await resolveOfferAliases(ids);
+ const sources=await groupedLookup('offer_id',[...new Set(ids.map(id=>aliases.get(id)||id))]);
+ return {sources,aliases};
+}
 export async function refreshBasket(items:CartItem[]){
  if(!validRequest(items))return {error:'Invalid basket. Use up to 50 product lines and 1,000 packs per line.'};
  const release=admit('basket-refresh',120,12);if(!release)return {error:'Basket service busy. Retry shortly.'};
  try{
-  const rows=await groupedLookup('offer_id',validIds(items)),map=new Map(rows.map(o=>[o.offer_id,o]));
+  const {sources:rows,aliases}=await resolveBasketSources(items),map=new Map(rows.map(o=>[o.offer_id,o]));
   const changes:{id:string;message:string}[]=[];
-  const refreshed=items.map(i=>{const o=map.get(i.id),next=o&&currentOfferItem(o,i.qty);
+  const refreshed=items.map(i=>{const o=map.get(aliases.get(i.id)||i.id),next=o&&currentOfferItem(o,i.qty);
    if(!o||!next||!matchesSavedOffer(i,o,next)){changes.push({id:i.id,message:'Offer identity, link or pack changed. Re-add from search.'});return {...i,inStock:false,storeUrl:''};}
+   if(next.id!==i.id)changes.push({id:i.id,message:'Duplicate retailer listing resolved to the same product. Review the updated offer.'});
    if(next.price!==i.price)changes.push({id:i.id,message:`Recorded price changed from AED ${i.price} to AED ${next.price}`});
    if(next.inStock!==true)changes.push({id:i.id,message:'Currently unavailable or stock not confirmed.'});
    return next;
-  });return {items:refreshed,changes};
+  });
+  // An old and a canonical ID can both occur in saved baskets. Preserve all
+  // requested packs or fail without changing the basket.
+  const merged=new Map<string,CartItem>();
+  for(const item of refreshed){
+   const prior=merged.get(item.id);
+   if(prior){
+    if(prior.qty+item.qty>MAX_PACKS||!prior.storeUrl||!item.storeUrl)return {error:'Duplicate offers cannot be safely combined within the basket limits. Your basket is unchanged.'};
+    merged.set(item.id,{...item,qty:prior.qty+item.qty});
+   }else merged.set(item.id,item);
+  }
+  return {items:[...merged.values()],changes};
  }catch(e){console.error('Basket refresh:',e);return {error:'Unable to verify recorded prices. Your basket has not changed.'};}finally{release();}
 }
 export async function optimizeBasket(items:CartItem[],preferences:Preferences={flexiblePacks:false,allowExcess:false,deliveryEstimate:null}){
@@ -38,16 +56,16 @@ export async function optimizeBasket(items:CartItem[],preferences:Preferences={f
  if(!preferences||typeof preferences.flexiblePacks!=='boolean'||typeof preferences.allowExcess!=='boolean'||['singleRetailer','splitRequirement','allowBrandSubstitution','allowUnconfirmed','allowFatChange','shoppingIntent'].some(k=>{const v=preferences[k as keyof Preferences];return v!==undefined&&typeof v!=='boolean';})||(preferences.deliveryEstimate!==null&&(!Number.isFinite(preferences.deliveryEstimate)||preferences.deliveryEstimate<0||preferences.deliveryEstimate>1000)))return {error:'Invalid optimization preferences.',options:[],diagnostics:null};
  const release=admit('basket-optimizer',60,6);if(!release)return {error:'Basket service busy. Retry shortly.',options:[],diagnostics:null};
  try{
-  const sources=await groupedLookup('offer_id',validIds(items));
+  const {sources,aliases}=await resolveBasketSources(items);
   const groupCandidates=await groupedLookup('display_group',[...new Set(sources.map(o=>o.display_group))]);
   const departments=[...new Set(sources.flatMap(o=>o.department?[o.department]:[]))];
   const broad=preferences.shoppingIntent?await groupedLookup('department',departments):[];
   const candidates=[...new Map([...groupCandidates,...broad].map(o=>[o.offer_id,o])).values()];
-  let reqs=requirementsFromOffers(items,sources,candidates,{...preferences,allowFatChange:false});
+  let reqs=requirementsFromOffers(items,sources,candidates,{...preferences,allowFatChange:false},aliases);
   let options=optimizeRequirements(reqs,preferences);
   // A change of milk fat content is only a fallback when requested and no complete intent-preserving plan exists.
   if(preferences.allowFatChange&&!options.some(p=>p.missing.length===0)){
-   const fallbackReqs=requirementsFromOffers(items,sources,candidates,preferences);
+   const fallbackReqs=requirementsFromOffers(items,sources,candidates,preferences,aliases);
    const fallback=optimizeRequirements(fallbackReqs,preferences);
    const bestMissing=(plans:typeof options)=>Math.min(items.length,...plans.map(p=>p.missing.length));
    if(bestMissing(fallback)<bestMissing(options)){reqs=fallbackReqs;options=fallback;}
@@ -61,10 +79,10 @@ export async function optimizeBasket(items:CartItem[],preferences:Preferences={f
 export async function basketAlternatives(item:CartItem){
  if(!validRequest([item])||!validIds([item]).length)return {error:'Re-add this older item from search to compare offers.'};
  const release=admit('basket-alternatives',120,10);if(!release)return {error:'Basket service busy. Retry shortly.'};
- try{const sources=await groupedLookup('offer_id',[item.id]);const candidates=await groupedLookup('display_group',[...new Set(sources.map(o=>o.display_group))]);
- const req=requirementsFromOffers([item],sources,candidates,{flexiblePacks:true,allowExcess:false,deliveryEstimate:null})[0];
+ try{const {sources,aliases}=await resolveBasketSources([item]);const candidates=await groupedLookup('display_group',[...new Set(sources.map(o=>o.display_group))]);
+ const req=requirementsFromOffers([item],sources,candidates,{flexiblePacks:true,allowExcess:false,deliveryEstimate:null},aliases)[0];
  if(!req.pack)return {offers:[]};const target=req.pack.value*req.qty;
- return {offers:req.offers.flatMap(o=>{const size=parseSize(o.sizeKey);if(o.id===item.id||!size||o.inStock!==true||!o.storeUrl)return [];const qty=target/size.value;return Number.isSafeInteger(qty)&&qty>0&&qty<=MAX_PACKS?[{...o,qty}]:[];}).sort((a,b)=>a.price*a.qty-b.price*b.qty).slice(0,20)};
+ return {offers:req.offers.flatMap(o=>{const size=parseSize(o.sizeKey);if(o.id===(aliases.get(item.id)||item.id)||!size||o.inStock!==true||!o.storeUrl)return [];const qty=target/size.value;return Number.isSafeInteger(qty)&&qty>0&&qty<=MAX_PACKS?[{...o,qty}]:[];}).sort((a,b)=>a.price*a.qty-b.price*b.qty).slice(0,20)};
  }catch(e){console.error('Basket alternatives:',e);return {error:'Unable to compare alternatives. Your item is unchanged.'};}finally{release();}
 }
 export async function processSmartList(listText: string) {

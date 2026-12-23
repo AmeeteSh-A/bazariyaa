@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { serverSupabase } from '@/lib/supabaseServer';
+import { resolveOfferAliases } from '@/lib/grocery/offer-aliases';
 import { admit } from '@/lib/grocery/limits';
 import { groupedSection, type GroupedOffer } from '@/lib/grocery/grouped-shape';
 import { type PostgresGroceryProduct } from '@/components/GroceryCard';
@@ -31,6 +32,9 @@ export async function POST(request:Request){
       return rows;
     };
     const exact=new Map((await read('offer_id',ids)).map(r=>[r.offer_id,r]));
+    const aliases=await resolveOfferAliases(ids.filter(id=>!exact.has(id)));
+    const canonical=new Map((await read('offer_id',[...new Set(aliases.values())])).map(r=>[r.offer_id,r]));
+    for(const [oldId,newId] of aliases){const row=canonical.get(newId);if(row)exact.set(oldId,row);}
     const missing=ids.filter(id=>!exact.has(id));
     const redirects=new Map<string,string>();
     if(missing.length){
