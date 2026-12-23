@@ -122,6 +122,11 @@ export function RetailerLogo({name}:{name:string}){
 }
 export function CardStockLabel({store}:{store:GroceryStore}){
   const stock=displayStock(store);
+  const offer=store.catalogOffer||store.importedOffer;
+  if(offer?.flags.includes('preorder')){
+    const status=stockStatus({stock,date:offer.observed_date,preorder:true,preorderDelivery12:offer.flags.includes('preorder_delivery_1_2_days')});
+    return <span style={{fontSize:11,fontWeight:600,color:stock===false?'#777':'#946200'}}>{status.label}</span>;
+  }
   return <span style={{fontSize:11,fontWeight:600,color:stock===true?'var(--green)':stock===false?'#777':'var(--faint)'}}>{stock===true?'In stock':stock===false?'Out of stock':'Stock unknown'}</span>;
 }
 
@@ -141,7 +146,7 @@ function HighlightTile({kind,offer,selected,onSelect}:{kind:'cheapest'|'best';of
     <span className={styles.highlightQuantity}>{quantity}</span>
     <strong className={styles.highlightPrice}>{inr(seller.price)}</strong>
     {best&&<strong className={styles.highlightUnit}>{readableUnitPrice(offer)}</strong>}
-    {displayStock(seller)===null&&<small className="muted">Stock unknown</small>}
+    {(seller.catalogOffer||seller.importedOffer)?.flags.includes('preorder')?<CardStockLabel store={seller}/>:displayStock(seller)===null&&<small className="muted">Stock unknown</small>}
   </button>;
 }
 
@@ -414,7 +419,7 @@ export function GroceryCard({
             const attrs=definedAttributes(o,actualFilters);
             const unitPrice=readableUnitPrice(o);
             return <button type="button" key={o.key} className={`store ${selected?'store--selected':''}`}
-              aria-pressed={selected} aria-label={[s.name,...attrs,inr(s.price),unitPrice==='—'?'Unit price unavailable':unitPrice,isOut?'Out of stock':displayStock(s)===true?'In stock':'Stock unknown'].join(', ')}
+              aria-pressed={selected} aria-label={[s.name,...attrs,inr(s.price),unitPrice==='—'?'Unit price unavailable':unitPrice,(s.catalogOffer||s.importedOffer)?.flags.includes('preorder')?storeStockStatus(s).label:isOut?'Out of stock':displayStock(s)===true?'In stock':'Stock unknown'].join(', ')}
               title={[s.name,s.listing_title,...attrs,unitPrice==='—'?'Unit price unavailable':unitPrice].join(' · ')} onClick={()=>{setSelectedKey(o.key);if(onExpand&&!expanded)onExpand(p);}}
               onFocus={()=>setHoveredKey(o.key)} onBlur={()=>setHoveredKey(null)}
               onMouseEnter={()=>setHoveredKey(o.key)} onMouseLeave={()=>setHoveredKey(null)}
@@ -713,6 +718,7 @@ export function GroceryGridCard({
   );
 }
 export function makeBasketItem(store:GroceryStore,groupKey:string,title:string,variant:GroceryVariant,size:GrocerySize):CartItem|null {
+ if((store.catalogOffer||store.importedOffer)?.flags.includes('preorder')&&displayStock(store)===false)return null;
  if(store.catalogOffer){return currentOfferItem(store.catalogOffer,1);}
  if(store.importedOffer){const item=offerCartItem(store.importedOffer);return item?{...item,groupKey,productKey:groupKey}:null;}
  if(!uuid(store.id)||!priceFils(store.price))return null;
@@ -722,8 +728,8 @@ export function BasketControl({item}:{item:CartItem|null}) {
  const {items,addToCart,updateQty}=useCart();const qty=item?items.find(i=>i.id===item.id)?.qty||0:0;
  return qty>0&&item?<div className="row grocery-quantity-control" style={{flex:1,justifyContent:'space-between',gap:3}}><button className="chip" aria-label="Remove one pack" onClick={()=>updateQty(item.id,-1)}>−</button><b aria-live="polite">{qty}</b><button className="chip" disabled={!item.storeUrl||qty>=1000} aria-label="Add one pack" onClick={()=>addToCart(item)}>+</button></div>:<button className="btn btn--secondary" disabled={!item||!item.storeUrl} onClick={()=>{if(item)addToCart(item);}} style={{flex:1,padding:'8px 0',fontSize:13}}>Add to Cart</button>;
 }
-export function BuyLink({store}:{store:GroceryStore}){const url=safeUrl(store.url);return url?<a href={url} target="_blank" rel="noopener noreferrer" className="btn btn--primary" style={{flex:1,fontSize:13}}>{storeStockStatus(store).recentIn?'Buy Now':'View at retailer'}</a>:<button className="btn btn--secondary" disabled style={{flex:1,fontSize:12}}>{store.inStock!==true?'Unavailable':'No retailer link'}</button>;}
-function storeStockStatus(store:GroceryStore){const o=store.importedOffer;return stockStatus({stock:o?o.source_stock:store.reportedStock===undefined?store.inStock:store.reportedStock,date:o?o.observed_date:store.observedDate,preorder:o?.flags.includes('preorder')});}
+export function BuyLink({store}:{store:GroceryStore}){const url=safeUrl(store.url);return url?<a href={url} target="_blank" rel="noopener noreferrer" className="btn btn--primary" style={{flex:1,fontSize:13}}>{(store.catalogOffer||store.importedOffer)?.flags.includes('preorder')&&displayStock(store)!==false?'Preorder':storeStockStatus(store).recentIn?'Buy Now':'View at retailer'}</a>:<button className="btn btn--secondary" disabled style={{flex:1,fontSize:12}}>{store.inStock!==true?'Unavailable':'No retailer link'}</button>;}
+function storeStockStatus(store:GroceryStore){const o=store.catalogOffer||store.importedOffer;return stockStatus({stock:o?o.source_stock:store.reportedStock===undefined?store.inStock:store.reportedStock,date:o?o.observed_date:store.observedDate,preorder:o?.flags.includes('preorder'),preorderDelivery12:o?.flags.includes('preorder_delivery_1_2_days')});}
 function RecordedStockLabel({store}:{store:GroceryStore}){const status=storeStockStatus(store);return <div style={{fontSize:11,fontWeight:600,color:status.tone==='in'?'var(--green)':status.tone==='out'?'#B42318':'#787574'}}>{status.label}</div>;}
 function OfferFreshness({store}:{store:GroceryStore}){const o=store.importedOffer;return <div className="muted" style={{fontSize:11}}>{o?.observed_date||store.observedDate?`Last recorded: ${o?.observed_date||store.observedDate}`:'Observation date unverified'}. Confirm current price and availability.{o?.shared_page&&<div>Choose the matching variant at the retailer.</div>}{store.id&&<PriceHistoryButton id={store.id}/>}</div>;}
 

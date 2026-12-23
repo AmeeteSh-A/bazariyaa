@@ -5,7 +5,7 @@ import type { GroupedOffer } from './grouped-shape';
 import { titleSignature } from './identity';
 const norm=(x:unknown)=>String(x??'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 const known=(x:unknown)=>!!norm(x)&&!['unknown','generic','unbranded','na','n a','none'].includes(norm(x));
-const hasConflict=(o:GroupedOffer)=>o.flags.some(f=>/conflict|disagreement|unverified|unknown_retailer|invalid_|preorder|snapshot_date_mismatch/.test(f));
+const hasConflict=(o:GroupedOffer)=>o.flags.some(f=>/conflict|disagreement|unverified|unknown_retailer|invalid_|snapshot_date_mismatch/.test(f));
 const cleanTitle=(o:GroupedOffer,removeBrand=false,removeOrigin=false)=>{
  let t=' '+norm(titleSignature(o.title))+' ';
  for(const value of [removeBrand?o.brand:null,removeOrigin?o.display_origin:null]){const n=norm(value);if(n)t=t.replace(' '+n+' ',' ');}
@@ -49,7 +49,7 @@ export function requirementsFromOffers(items:CartItem[],sources:GroupedOffer[],c
   const tentative=source&&prefs.shoppingIntent&&prefs.allowUnconfirmed?tentativeFruitPack(source):null;
   const existingPack=parseSize(i.sizeKey);
   // An unknown package can be retained as itself, never compared to another unknown package.
-  const opaque=source&&prefs.shoppingIntent&&prefs.allowUnconfirmed&&!existingPack&&!tentative&&next&&matchesSavedOffer(i,source,next)&&!source.flags.some(f=>/invalid_|unknown_retailer|source_identity|snapshot_date_mismatch|preorder/.test(f))?{value:1,unit:"pack"}:null;
+  const opaque=source&&prefs.shoppingIntent&&prefs.allowUnconfirmed&&!existingPack&&!tentative&&next&&matchesSavedOffer(i,source,next)&&!source.flags.some(f=>/invalid_|unknown_retailer|source_identity|snapshot_date_mismatch/.test(f))?{value:1,unit:"pack"}:null;
   const pack=existingPack||tentative||opaque||null;
   const offers:CartItem[]=[];
   if(source&&next&&pack&&matchesSavedOffer(i,source,next)&&(comparableOffer(source)||tentative)){

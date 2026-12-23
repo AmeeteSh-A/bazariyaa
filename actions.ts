@@ -35,6 +35,7 @@ export async function refreshBasket(items:CartItem[]){
    if(!o||!next||!matchesSavedOffer(i,o,next)){changes.push({id:i.id,message:'Offer identity, link or pack changed. Re-add from search.'});return {...i,inStock:false,storeUrl:''};}
    if(next.id!==i.id)changes.push({id:i.id,message:'Duplicate retailer listing resolved to the same product. Review the updated offer.'});
    if(next.price!==i.price)changes.push({id:i.id,message:`Recorded price changed from AED ${i.price} to AED ${next.price}`});
+   if(!!next.preorder!==!!i.preorder)changes.push({id:i.id,message:'Recorded preorder status changed. Review the updated offer.'});
    if(next.inStock!==true)changes.push({id:i.id,message:'Currently unavailable or stock not confirmed.'});
    return next;
   });
@@ -53,7 +54,7 @@ export async function refreshBasket(items:CartItem[]){
 }
 export async function optimizeBasket(items:CartItem[],preferences:Preferences={flexiblePacks:false,allowExcess:false,deliveryEstimate:null}){
  if(!validRequest(items))return {error:'Invalid basket. Use up to 50 product lines.',options:[],diagnostics:null};
- if(!preferences||typeof preferences.flexiblePacks!=='boolean'||typeof preferences.allowExcess!=='boolean'||['singleRetailer','splitRequirement','allowBrandSubstitution','allowUnconfirmed','allowFatChange','shoppingIntent'].some(k=>{const v=preferences[k as keyof Preferences];return v!==undefined&&typeof v!=='boolean';})||(preferences.deliveryEstimate!==null&&(!Number.isFinite(preferences.deliveryEstimate)||preferences.deliveryEstimate<0||preferences.deliveryEstimate>1000)))return {error:'Invalid optimization preferences.',options:[],diagnostics:null};
+ if(!preferences||typeof preferences.flexiblePacks!=='boolean'||typeof preferences.allowExcess!=='boolean'||['singleRetailer','splitRequirement','allowBrandSubstitution','allowUnconfirmed','allowPreorders','allowFatChange','shoppingIntent'].some(k=>{const v=preferences[k as keyof Preferences];return v!==undefined&&typeof v!=='boolean';})||(preferences.deliveryEstimate!==null&&(!Number.isFinite(preferences.deliveryEstimate)||preferences.deliveryEstimate<0||preferences.deliveryEstimate>1000)))return {error:'Invalid optimization preferences.',options:[],diagnostics:null};
  const release=admit('basket-optimizer',60,6);if(!release)return {error:'Basket service busy. Retry shortly.',options:[],diagnostics:null};
  try{
   const {sources,aliases}=await resolveBasketSources(items);
@@ -63,17 +64,21 @@ export async function optimizeBasket(items:CartItem[],preferences:Preferences={f
   const candidates=[...new Map([...groupCandidates,...broad].map(o=>[o.offer_id,o])).values()];
   let reqs=requirementsFromOffers(items,sources,candidates,{...preferences,allowFatChange:false},aliases);
   let options=optimizeRequirements(reqs,preferences);
-  // A change of milk fat content is only a fallback when requested and no complete intent-preserving plan exists.
-  if(preferences.allowFatChange&&!options.some(p=>p.missing.length===0)){
-   const fallbackReqs=requirementsFromOffers(items,sources,candidates,preferences,aliases);
-   const fallback=optimizeRequirements(fallbackReqs,preferences);
+  // Offer the milk fallback only if it demonstrably improves fulfillment.
+  // Never select it until the user explicitly opts in for this attempt.
+  let canTryFatChange=false;
+  if(preferences.shoppingIntent&&sources.some(o=>/\bmilk\b/i.test(o.title)&&/\b(?:low[- ]fat|reduced[- ]fat|semi[- ]skimmed)\b/i.test(o.title))&&!options.some(p=>p.missing.length===0)){
+   const fallbackPrefs={...preferences,allowFatChange:true};
+   const fallbackReqs=requirementsFromOffers(items,sources,candidates,fallbackPrefs,aliases);
+   const fallback=optimizeRequirements(fallbackReqs,fallbackPrefs);
    const bestMissing=(plans:typeof options)=>Math.min(items.length,...plans.map(p=>p.missing.length));
-   if(bestMissing(fallback)<bestMissing(options)){reqs=fallbackReqs;options=fallback;}
+   const improves=bestMissing(fallback)<bestMissing(options)&&fallback.some(p=>p.missing.length===bestMissing(fallback)&&p.lines.some(l=>l.items.some(i=>i.matchNote?.includes('full-cream milk'))));
+   if(improves){if(preferences.allowFatChange){reqs=fallbackReqs;options=fallback;}else canTryFatChange=true;}
   }
   const coverage=preferences.singleRetailer&&!options.length?retailerCoverage(reqs,preferences).slice(0,3):[];
   const closest=coverage[0];
-  const reason=preferences.singleRetailer?`No single retailer can fulfil all ${reqs.length} basket lines under your current comparison rules.${closest?` Closest: ${closest.store} (${closest.matched}/${reqs.length}); missing: ${closest.missing.slice(0,5).join(', ')}${closest.missing.length>5?'…':''}.`:''}  ${reqs.filter(r=>r.offers.some(o=>o.inStock===true)).length}/${reqs.length} lines have at least one recently reported in-stock compatible offer. ${reqs.filter(r=>r.offers.some(o=>o.recordedStock!==false&&o.inStock!==false&&!o.preorder)).length}/${reqs.length} have compatible recorded offers not explicitly out of stock. Try allowing different packs, other brands or recorded offers with unconfirmed stock. If no store covers all items, try multiple retailers. Your original basket is unchanged.`:'No compatible plan satisfies these preferences. Your original basket is unchanged.';
-  return {options,diagnostics:{sources:sources.length,candidates:candidates.length,requirementsWithRecentOffers:reqs.filter(r=>r.offers.some(o=>o.inStock===true)).length,requirementsWithRecordedOffers:reqs.filter(r=>r.offers.some(o=>o.recordedStock!==false&&o.inStock!==false&&!o.preorder)).length,coverage},...(!options.length?{error:reason}:{})};
+  const reason=preferences.singleRetailer?`No single retailer can fulfil all ${reqs.length} basket lines under your current comparison rules.${closest?` Closest: ${closest.store} (${closest.matched}/${reqs.length}); missing: ${closest.missing.slice(0,5).join(', ')}${closest.missing.length>5?'…':''}.`:''}  ${reqs.filter(r=>r.offers.some(o=>o.inStock===true)).length}/${reqs.length} lines have at least one recently reported in-stock compatible offer. ${reqs.filter(r=>r.offers.some(o=>o.recordedStock!==false&&o.inStock!==false&&(!o.preorder||preferences.allowPreorders===true))).length}/${reqs.length} have compatible recorded offers not explicitly out of stock. Try allowing different packs, other brands or recorded offers with unconfirmed stock. If no store covers all items, try multiple retailers. Your original basket is unchanged.`:'No compatible plan satisfies these preferences. Your original basket is unchanged.';
+  return {options,diagnostics:{canTryFatChange,sources:sources.length,candidates:candidates.length,requirementsWithRecentOffers:reqs.filter(r=>r.offers.some(o=>o.inStock===true)).length,requirementsWithRecordedOffers:reqs.filter(r=>r.offers.some(o=>o.recordedStock!==false&&o.inStock!==false&&(!o.preorder||preferences.allowPreorders===true))).length,coverage},...(!options.length?{error:reason}:{})};
  }catch(e){console.error('Basket optimization:',e);return {error:'Could not optimize the basket. Your original items are unchanged.',options:[],diagnostics:null};}finally{release();}
 }
 export async function basketAlternatives(item:CartItem){

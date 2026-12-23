@@ -1,4 +1,3 @@
-/** Pure grocery basket logic. Money is computed in fils; no invented delivery fees. */
 export type CartItem = {
     id: string;
     productKey: string;
@@ -22,6 +21,7 @@ export type CartItem = {
     inStock?: boolean | null;
     recordedStock?: boolean | null;
     preorder?: boolean;
+    preorderDelivery12?: boolean;
     lastSeenAt?: string | null;
 };
 export const MAX_LINES = 50, MAX_PACKS = 1000;
@@ -79,7 +79,7 @@ export function readBasket(raw: unknown): CartItem[] {
             continue;
         if (!['productKey', 'sizeKey', 'title', 'variantLabel', 'sizeLabel', 'storeName', 'listingTitle'].every(k => typeof item[k] === 'string'))
             continue;
-        const clean: CartItem = { id: item.id.slice(0, 500), productKey: item.productKey, sizeKey: item.sizeKey, title: item.title, variantLabel: item.variantLabel, sizeLabel: item.sizeLabel, price: Number(item.price), storeName: item.storeName, storeUrl: safeUrl(item.storeUrl), listingTitle: item.listingTitle, imageUrl: safeUrl(item.imageUrl), qty: item.qty, productId: uuid(item.productId) ? item.productId : undefined, conceptId: uuid(item.conceptId) ? item.conceptId : undefined, groupKey: typeof item.groupKey === 'string' ? item.groupKey : undefined, inStock: typeof item.inStock === 'boolean' ? item.inStock : null, lastSeenAt: typeof item.lastSeenAt === 'string' ? item.lastSeenAt : null, recordedStock: typeof item.recordedStock === 'boolean' ? item.recordedStock : item.recordedStock===null?null:undefined, preorder: item.preorder===true };
+        const clean: CartItem = { id: item.id.slice(0, 500), productKey: item.productKey, sizeKey: item.sizeKey, title: item.title, variantLabel: item.variantLabel, sizeLabel: item.sizeLabel, price: Number(item.price), storeName: item.storeName, storeUrl: safeUrl(item.storeUrl), listingTitle: item.listingTitle, imageUrl: safeUrl(item.imageUrl), qty: item.qty, productId: uuid(item.productId) ? item.productId : undefined, conceptId: uuid(item.conceptId) ? item.conceptId : undefined, groupKey: typeof item.groupKey === 'string' ? item.groupKey : undefined, inStock: typeof item.inStock === 'boolean' ? item.inStock : null, lastSeenAt: typeof item.lastSeenAt === 'string' ? item.lastSeenAt : null, recordedStock: typeof item.recordedStock === 'boolean' ? item.recordedStock : item.recordedStock===null?null:undefined, preorder: item.preorder===true, preorderDelivery12: item.preorder===true&&item.preorderDelivery12===true };
         const index = out.findIndex(i => i.id === clean.id);
         if (index >= 0)
             out[index] = { ...clean, qty: Math.min(Number.MAX_SAFE_INTEGER, out[index].qty + clean.qty) };
@@ -129,6 +129,7 @@ export type Preferences = {
     splitRequirement?: boolean;
     allowBrandSubstitution?: boolean;
     allowUnconfirmed?: boolean;
+    allowPreorders?: boolean;
     allowFatChange?: boolean;
     shoppingIntent?: boolean;
 };
@@ -161,7 +162,13 @@ function gcd(a: number, b: number): number { while (b) {
 } return a; }
 /** Solve quantity fulfillment at one retailer. Bounded integer DP, never silently overbuy. */
 const planPack=(o:CartItem)=>o.planningPack??parseSize(o.sizeKey);
-const eligibleStock=(o:CartItem,p:Preferences)=>!o.preorder&&o.recordedStock!==false&&o.inStock!==false&&(o.inStock===true||p.allowUnconfirmed===true);
+export const eligibleStock=(o:CartItem,p:Preferences)=>{
+ if(o.recordedStock===false||o.inStock===false)return false;
+ if(!o.preorder)return o.inStock===true||p.allowUnconfirmed===true;
+ if(p.allowPreorders!==true)return false;
+ const age=(Date.parse(new Date().toISOString().slice(0,10))-Date.parse((o.lastSeenAt||'').slice(0,10)))/86400000;
+ return (o.recordedStock===true&&Number.isFinite(age)&&age>=0&&age<=3)||p.allowUnconfirmed===true;
+};
 const lineRisk=(l:PlanLine)=>Math.max(0,...l.items.map(o=>(o.matchRank??0)*4+(o.inStock===true?0:1)+(o.planningPack?2:0)));
 export function fulfill(req: Requirement, offers: CartItem[], prefs: Preferences): PlanLine | null {
     if (!req.pack || req.qty < 1 || req.qty > MAX_PACKS)

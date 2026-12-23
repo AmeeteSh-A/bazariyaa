@@ -89,11 +89,11 @@ export default function GrocerySearch({
   const [isProcessingList, setIsProcessingList] = useState(false);
   const [isExtractingText, setIsExtractingText] = useState(false);
   const [listSummary, setListSummary] = useState<any[]>([]);
-  const [listFlex,setListFlex]=useState(true),[listExcess,setListExcess]=useState(false),[listSingle,setListSingle]=useState(false),[listSplit,setListSplit]=useState(false),[listBrandSub,setListBrandSub]=useState(true),[listUnconfirmed,setListUnconfirmed]=useState(true),[listFatChange,setListFatChange]=useState(false),[listFee,setListFee]=useState('');
+  const [listFlex,setListFlex]=useState(true),[listExcess,setListExcess]=useState(false),[listSingle,setListSingle]=useState(false),[listSplit,setListSplit]=useState(false),[listBrandSub,setListBrandSub]=useState(true),[listUnconfirmed,setListUnconfirmed]=useState(true),[listMilkFallback,setListMilkFallback]=useState(false),[listPreorders,setListPreorders]=useState(false),[listFee,setListFee]=useState('');
   const [listPlans,setListPlans]=useState<Plan[]>([]),[listPlan,setListPlan]=useState<Plan|null>(null),[listOptimizing,setListOptimizing]=useState(false);
   const listOptRevision=useRef(0);
-  const resetListOptimization=()=>{listOptRevision.current++;setListPlans([]);setListPlan(null);setListOptimizing(false);};
-  useEffect(()=>{resetListOptimization();},[listSummary,listFlex,listExcess,listSingle,listSplit,listBrandSub,listUnconfirmed,listFatChange,listFee]);
+  const resetListOptimization=()=>{listOptRevision.current++;setListMilkFallback(false);setListPlans([]);setListPlan(null);setListOptimizing(false);};
+  useEffect(()=>{resetListOptimization();},[listSummary,listFlex,listExcess,listSingle,listSplit,listBrandSub,listUnconfirmed,listPreorders,listFee]);
 
   const [mobileCategoriesOpen,setMobileCategoriesOpen]=useState(false);
   const mobileFilterButtonRef=useRef<HTMLButtonElement>(null);
@@ -298,11 +298,11 @@ export default function GrocerySearch({
   const listEstimate=listFee.trim()===''?null:Number(listFee);
   const selectedListSummary=listPlan&&validListTotals?shoppingPlanSummary(listPlan,normalizedListItems,listEstimate):null;
   const stagedItems:CartItem[]=selectedListSummary?.rows||originalListItems;
-  async function optimizeList(fatOverride=listFatChange){
+  async function optimizeList(fatOverride=false){
     if(!validListTotals){setListError('List exceeds basket limits.');return;}
     if(listEstimate!==null&&(!Number.isFinite(listEstimate)||listEstimate<0||listEstimate>1000)){setListError('Enter a delivery estimate from AED 0 to 1,000.');return;}
-    const token=++listOptRevision.current;setListOptimizing(true);setListError('');setListPlans([]);setListPlan(null);
-    try{const r=await optimizeBasket(normalizedListItems,{flexiblePacks:listFlex,allowExcess:listFlex&&listExcess,singleRetailer:listSingle,splitRequirement:!listSingle&&listSplit,allowBrandSubstitution:listBrandSub,shoppingIntent:true,allowUnconfirmed:listUnconfirmed,allowFatChange:fatOverride,deliveryEstimate:listEstimate});if(token!==listOptRevision.current)return;if(r.error||!r.options?.length){setListError(r.error||'No verified plan satisfies these preferences.');return;}setListPlans(r.options);}
+    const token=++listOptRevision.current;setListOptimizing(true);setListMilkFallback(false);setListError('');setListPlans([]);setListPlan(null);
+    try{const r=await optimizeBasket(normalizedListItems,{flexiblePacks:listFlex,allowExcess:listFlex&&listExcess,singleRetailer:listSingle,splitRequirement:!listSingle&&listSplit,allowBrandSubstitution:listBrandSub,shoppingIntent:true,allowUnconfirmed:listUnconfirmed,allowPreorders:listPreorders,allowFatChange:fatOverride,deliveryEstimate:listEstimate});if(token!==listOptRevision.current)return;setListMilkFallback(r.diagnostics?.canTryFatChange===true);if(r.error||!r.options?.length){setListError(r.error||'No verified plan satisfies these preferences.');return;}setListPlans(r.options);}
     catch{if(token===listOptRevision.current)setListError('Unable to optimize list. Your choices are unchanged.');}
     finally{if(token===listOptRevision.current)setListOptimizing(false);}
   }
@@ -686,7 +686,7 @@ export default function GrocerySearch({
                         return <button key={offer.id+':'+cIdx} type="button" className="smart-list-choice" aria-label={`${offer.listingTitle} | ${offer.variantLabel||'Brand unknown'} · ${offer.storeName} · ${price}`} onClick={()=>setListSummary(prev=>prev.map((row,i)=>i===idx?{...row,items:choice.items,status:'success',msg:choice.mismatches?.length?'Selected with changes: '+choice.mismatches.map(m=>m.field+': '+m.actual+(m.detail?' ('+m.detail+')':'')).join('; '):'Product selected.',choices:null}:row))}>
                           <VendorImage src={offer.imageUrl} alt={offer.listingTitle} style={{width:64,height:64,objectFit:'contain'}}/>
                           <span className="smart-list-name">{offer.listingTitle} | {offer.variantLabel||'Brand unknown'}</span>
-                          <small>{offer.storeName} · {offer.qty} × {offer.sizeLabel}{offer.inStock!==true?' · stock unconfirmed':''}</small>
+                          <small>{offer.storeName} · {offer.qty} × {offer.sizeLabel}{offer.preorder?(offer.preorderDelivery12?' · Preorder (delivery may require 1–2 days)':' · Preorder (check delivery)'):offer.inStock!==true?' · stock unconfirmed':''}</small>
                           {choice.mismatches?.map(m=><span key={m.field} style={{color:'var(--red, #E22028)',fontSize:11,whiteSpace:'normal',lineHeight:1.3}}>{m.field}: {m.actual}{m.detail?` (${m.detail})`:''} · requested {m.requested}</span>)}
                           <span className="smart-list-price">{price}</span>
                         </button>;
@@ -711,12 +711,12 @@ export default function GrocerySearch({
             <label><input type="checkbox" checked={listSingle} onChange={e=>setListSingle(e.target.checked)}/> Only one retailer</label>
             {!listSingle&&<label><input type="checkbox" checked={listSplit} onChange={e=>setListSplit(e.target.checked)}/> Allow splitting a product across retailers</label>}
             <label><input type="checkbox" checked={listFlex} onChange={e=>setListFlex(e.target.checked)}/> Allow different pack sizes</label>
-            <label><input type="checkbox" checked={listBrandSub} onChange={e=>setListBrandSub(e.target.checked)}/> Allow other brands of the same product type</label><label><input type="checkbox" checked={listUnconfirmed} onChange={e=>setListUnconfirmed(e.target.checked)}/> Include recorded offers with unconfirmed stock or listed fruit counts</label><label><input type="checkbox" checked={listFatChange} onChange={e=>setListFatChange(e.target.checked)}/> If needed, consider full-cream instead of low-fat milk (review required)</label>
+            <label><input type="checkbox" checked={listBrandSub} onChange={e=>setListBrandSub(e.target.checked)}/> Allow other brands of the same product type</label><label><input type="checkbox" checked={listUnconfirmed} onChange={e=>setListUnconfirmed(e.target.checked)}/> Include recorded offers with unconfirmed stock or listed fruit counts</label><label><input type="checkbox" checked={listPreorders} onChange={e=>setListPreorders(e.target.checked)}/> Include preorder offers (delivery may take longer)</label>
             {listFlex&&<label><input type="checkbox" checked={listExcess} onChange={e=>setListExcess(e.target.checked)}/> Allow extra quantity</label>}
             <label>Estimated delivery per retailer (AED, optional)<input type="number" min={0} max={1000} step="0.01" value={listFee} onChange={e=>setListFee(e.target.value)} placeholder="Unknown"/></label>
             <button className="chip" disabled={listOptimizing} onClick={()=>void optimizeList()}>{listOptimizing?'Checking catalog…':'Compare list options'}</button>
             {listOptimizing&&<PendingRows label="Comparing list options" count={2}/>}
-            {(listError||listPlans.some(p=>p.missing.length>0))&&!listFatChange&&normalizedListItems.some(i=>/\blow[- ]fat\b.*\bmilk\b/i.test(i.listingTitle))&&<button className="chip" onClick={()=>{setListFatChange(true);setListError('Full-cream fallback enabled. Compare list options again to review.');}}>Consider full-cream milk if needed</button>}{listPlans.map(p=>{const summary=shoppingPlanSummary(p,normalizedListItems,listEstimate);return summary?<button key={p.id} className="chip" aria-pressed={listPlan?.id===p.id} style={{whiteSpace:'normal',textAlign:'left'}} onClick={()=>setListPlan(p)}>{p.label} · {inr(summary.products)} products · {summary.stores} retailers · {p.missing.length} kept{planCaveat(p)?' · '+planCaveat(p):''}{summary.total!==null?' · '+inr(summary.total)+' estimated total':''}<br/><small>{summary.products<subtotal(normalizedListItems)?`${inr(subtotal(normalizedListItems)-summary.products)} below original recorded product total`:summary.products===subtotal(normalizedListItems)?'Same recorded product total':`${inr(summary.products-subtotal(normalizedListItems))} above original recorded product total`}</small></button>:null;})}
+            {listMilkFallback&&<button className="chip" disabled={listOptimizing} onClick={()=>void optimizeList(true)}>Try full-cream milk to improve fulfillment (review required)</button>}{listPlans.map(p=>{const summary=shoppingPlanSummary(p,normalizedListItems,listEstimate);return summary?<button key={p.id} className="chip" aria-pressed={listPlan?.id===p.id} style={{whiteSpace:'normal',textAlign:'left'}} onClick={()=>setListPlan(p)}>{p.label} · {inr(summary.products)} products · {summary.stores} retailers · {p.missing.length} kept{planCaveat(p)?' · '+planCaveat(p):''}{summary.total!==null?' · '+inr(summary.total)+' estimated total':''}<br/><small>{summary.products<subtotal(normalizedListItems)?`${inr(subtotal(normalizedListItems)-summary.products)} below original recorded product total`:summary.products===subtotal(normalizedListItems)?'Same recorded product total':`${inr(summary.products-subtotal(normalizedListItems))} above original recorded product total`}</small></button>:null;})}
             {selectedListSummary&&<><b>Selected plan (review)</b>{listPlan&&<PlanReview plan={listPlan} original={normalizedListItems}/>} {selectedListSummary.rows.map(i=><p key={i.id} style={{fontSize:12}}>{i.listingTitle} · {i.storeName} · {i.qty} × {i.sizeLabel} · {inr(i.price*i.qty)}</p>)}<button className="chip" onClick={()=>setListPlan(null)}>Keep original selections</button></>}
           </section>}
           <p style={{marginTop:12}}>{stagedItems.length} selected · {inr(subtotal(stagedItems))} (products only)</p>
